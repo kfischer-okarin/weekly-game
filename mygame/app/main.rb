@@ -1,5 +1,47 @@
+require 'app/swarm'
+
+SCREEN = { x: 0, y: 0, w: 1280, h: 720 }.freeze
+SWARM_SIZE = 40
+
 def tick(args)
-  args.outputs.labels  << [640, 500, 'Hello World!', 5, 1]
-  args.outputs.labels  << [640, 460, 'Go to docs/docs.html and read it!', 5, 1]
-  args.outputs.labels  << [640, 420, 'Join the Discord! https://discord.dragonruby.org', 5, 1]
+  $swarm = nil if args.tick_count.zero?
+  $swarm ||= Swarm.spawn(count: SWARM_SIZE, center: { x: 640, y: 360 }, bounds: SCREEN)
+
+  mouse = args.inputs.mouse
+  $swarm.move_to({ x: mouse.x, y: mouse.y }) if mouse.click
+
+  $swarm.tick
+  render(args, $swarm)
+end
+
+def render(args, swarm)
+  args.outputs.background_color = [30, 30, 40]
+  render_target_marker(args, swarm.target) if swarm.target
+  args.outputs.sprites << swarm.units.map { |unit| unit_sprite(unit) }
+  args.outputs.labels << { x: 20, y: 700, text: 'Click to lead the swarm', r: 220, g: 220, b: 220 }
+end
+
+def render_target_marker(args, target)
+  args.outputs.sprites << {
+    x: target[:x], y: target[:y], w: 10, h: 10, anchor_x: 0.5, anchor_y: 0.5,
+    path: :solid, r: 240, g: 200, b: 60, angle: 45
+  }
+end
+
+def unit_sprite(unit)
+  color = unit[:arrived] ? { r: 90, g: 160, b: 230 } : { r: 120, g: 220, b: 140 }
+  {
+    x: unit[:x], y: unit[:y], w: Swarm::UNIT_SIZE, h: Swarm::UNIT_SIZE, anchor_x: 0.5, anchor_y: 0.5,
+    path: :solid, **color
+  }
+end
+
+module GameCli
+  def self.state
+    {
+      target: $swarm&.target,
+      arrived: $swarm&.units&.count { |unit| unit[:arrived] },
+      overlapping_pairs: $swarm&.overlapping_pairs&.size
+    }
+  end
 end
