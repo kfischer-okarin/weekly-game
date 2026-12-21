@@ -25,6 +25,9 @@ class Swarm
   OVERLAP_TOLERANCE = 0.01
   # How far from the target a unit may stop, relative to the clump's expected radius
   SETTLE_RADIUS_FACTOR = 0.8
+  # Below this speed a unit next to a stopped one counts as blocked by it and
+  # stops too, wherever it is, e.g. at the end of a clump stretched out in a narrow space
+  BLOCKED_SPEED = 0.3
 
   attr_reader :units, :target, :bounds
 
@@ -53,6 +56,7 @@ class Swarm
   end
 
   def tick
+    starts = @units.map { |unit| [unit[:x], unit[:y]] }
     @units.each do |unit|
       steer(unit)
       move(unit)
@@ -64,6 +68,7 @@ class Swarm
     MAX_COLLISION_PASSES.times do
       break unless resolve_collisions
     end
+    keep_actual_velocities(starts)
     update_arrivals
   end
 
@@ -104,6 +109,15 @@ class Swarm
   def move(unit)
     unit[:x] += unit[:vx]
     unit[:y] += unit[:vy]
+  end
+
+  # A blocked unit loses its speed instead of pressing into the crowd with
+  # full force every tick, which collisions could not push back in time
+  def keep_actual_velocities(starts)
+    @units.zip(starts).each do |unit, (start_x, start_y)|
+      unit[:vx] = unit[:x] - start_x
+      unit[:vy] = unit[:y] - start_y
+    end
   end
 
   # Moves units that are closer than PREFERRED_DISTANCE away from each other,
@@ -230,8 +244,12 @@ class Swarm
 
       distance = distance_to_target(unit)
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
-                       (distance < settle_radius && near_arrived_unit?(unit))
+                       ((distance < settle_radius || blocked?(unit)) && near_arrived_unit?(unit))
     end
+  end
+
+  def blocked?(unit)
+    Math.sqrt((unit[:vx] * unit[:vx]) + (unit[:vy] * unit[:vy])) < BLOCKED_SPEED
   end
 
   def distance_to_target(unit)

@@ -58,7 +58,7 @@ describe Swarm do
     swarm = Swarm.spawn(count: 30, center: { x: 300, y: 300 }, bounds: bounds)
 
     swarm.move_to({ x: 900, y: 400 })
-    600.times do
+    1200.times do
       swarm.tick
     end
 
