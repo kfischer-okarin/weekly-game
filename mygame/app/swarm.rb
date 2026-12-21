@@ -28,6 +28,10 @@ class Swarm
   # Below this speed a unit next to a stopped one counts as blocked by it and
   # stops too, wherever it is, e.g. at the end of a clump stretched out in a narrow space
   BLOCKED_SPEED = 0.3
+  # Units that stopped outside the settle radius keep creeping toward the
+  # target at this speed where there is room, so the clump gathers around the
+  # target instead of growing toward where units came from, e.g. into a gap
+  CREEP_SPEED = 0.5
 
   attr_reader :units, :target, :bounds, :walls
 
@@ -89,11 +93,12 @@ class Swarm
   private
 
   def steer(unit)
-    if unit[:arrived] || !@target
+    if !@target || (unit[:arrived] && distance_to_target(unit) <= settle_radius)
       unit[:vx] = 0.0
       unit[:vy] = 0.0
       return
     end
+    return creep(unit) if unit[:arrived]
 
     dx = @target[:x] - unit[:x]
     dy = @target[:y] - unit[:y]
@@ -110,6 +115,12 @@ class Swarm
     end
     unit[:vx] += steer_x
     unit[:vy] += steer_y
+  end
+
+  def creep(unit)
+    distance = distance_to_target(unit)
+    unit[:vx] = (@target[:x] - unit[:x]) / distance * CREEP_SPEED
+    unit[:vy] = (@target[:y] - unit[:y]) / distance * CREEP_SPEED
   end
 
   def move(unit)
@@ -293,7 +304,6 @@ class Swarm
   def update_arrivals
     return unless @target
 
-    settle_radius = PREFERRED_DISTANCE * Math.sqrt(@units.size) * SETTLE_RADIUS_FACTOR
     @units.each do |unit|
       next if unit[:arrived]
 
@@ -301,6 +311,11 @@ class Swarm
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
                        ((distance < settle_radius || blocked?(unit)) && near_arrived_unit?(unit))
     end
+  end
+
+  # How far from the target units may stop next to a stopped unit
+  def settle_radius
+    PREFERRED_DISTANCE * Math.sqrt(@units.size) * SETTLE_RADIUS_FACTOR
   end
 
   def blocked?(unit)

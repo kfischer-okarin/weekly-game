@@ -65,14 +65,14 @@ describe Swarm do
 
   test 'squeezes through a gap too narrow for personal space without overlapping' do
     walls = [{ x: 624, y: 0, w: 32, h: 340 }, { x: 624, y: 380, w: 32, h: 340 }]
-    swarm = Swarm.spawn(count: 20, center: { x: 400, y: 360 }, bounds: bounds, walls: walls)
+    swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, bounds: bounds, walls: walls)
     60.times do
       swarm.tick
     end
 
     swarm.move_to({ x: 900, y: 360 })
     overlap_ticks = 0
-    900.times do
+    1500.times do
       swarm.tick
       overlap_ticks += 1 unless swarm.overlapping_pairs.empty? && swarm.units_in_walls.empty?
     end
