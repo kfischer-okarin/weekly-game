@@ -29,21 +29,23 @@ class Swarm
   # stops too, wherever it is, e.g. at the end of a clump stretched out in a narrow space
   BLOCKED_SPEED = 0.3
 
-  attr_reader :units, :target, :bounds
+  attr_reader :units, :target, :bounds, :walls
 
-  def initialize(units:, bounds:)
+  # walls are rects ({ x:, y:, w:, h: }) that units cannot enter or push
+  def initialize(units:, bounds:, walls: [])
     @units = units
     @bounds = bounds
+    @walls = walls
     @target = nil
   end
 
-  def self.spawn(count:, center:, bounds:)
+  def self.spawn(count:, center:, bounds:, walls: [])
     units = Array.new(count) do
       angle = rand * 2 * Math::PI
       distance = rand * UNIT_SIZE * Math.sqrt(count)
       build_unit(x: center[:x] + (Math.cos(angle) * distance), y: center[:y] + (Math.sin(angle) * distance))
     end
-    new(units: units, bounds: bounds)
+    new(units: units, bounds: bounds, walls: walls)
   end
 
   def self.build_unit(x:, y:)
@@ -78,6 +80,10 @@ class Swarm
 
   def overlapping_pairs
     @units.combination(2).select { |a, b| overlap(a, b) }
+  end
+
+  def units_in_walls
+    @units.select { |unit| @walls.any? { |wall| wall_overlap(unit, wall) } }
   end
 
   private
@@ -160,7 +166,8 @@ class Swarm
     unit[:y] += drift_y * scale
   end
 
-  # Pushes each overlapping pair apart; returns whether any pair overlapped
+  # Pushes each overlapping pair apart and units out of walls; returns whether
+  # anything overlapped
   def resolve_collisions
     found_overlap = false
     @units.each_with_index do |a, i|
@@ -169,6 +176,15 @@ class Swarm
         next unless overlap(a, b)
 
         separate(a, b)
+        found_overlap = true
+      end
+    end
+    @units.each do |unit|
+      @walls.each do |wall|
+        axis, push = wall_overlap(unit, wall)
+        next unless axis
+
+        shift_within_bounds(unit, axis, push)
         found_overlap = true
       end
     end
@@ -195,11 +211,35 @@ class Swarm
     push - (shift_b - shift_a)
   end
 
-  # Returns the distance the unit actually moved
+  # Moves the unit along axis until the bounds or a wall it runs into stop it;
+  # returns the distance it actually moved
   def shift_within_bounds(unit, axis, amount)
     before = unit[axis]
     unit[axis] = (before + amount).clamp(*bounds_range(axis))
+    @walls.each do |wall|
+      unit[axis] = stop_at_wall(unit, axis, before, wall)
+    end
     unit[axis] - before
+  end
+
+  # Where along axis the unit ends up when moving there from before: at the
+  # wall's edge if it was outside the wall and the move crosses into it
+  def stop_at_wall(unit, axis, before, wall)
+    other_axis, size = axis == :x ? %i[y w] : %i[x h]
+    half = UNIT_SIZE / 2
+    overlap_across = [unit[other_axis] + half, wall[other_axis] + wall[other_axis == :x ? :w : :h]].min -
+                     [unit[other_axis] - half, wall[other_axis]].max
+    return unit[axis] if overlap_across <= OVERLAP_TOLERANCE
+
+    near_edge = wall[axis] - half
+    far_edge = wall[axis] + wall[size] + half
+    if before <= near_edge + OVERLAP_TOLERANCE && unit[axis] > near_edge
+      near_edge
+    elsif before >= far_edge - OVERLAP_TOLERANCE && unit[axis] < far_edge
+      far_edge
+    else
+      unit[axis]
+    end
   end
 
   # Returns [axis, signed push for b] for overlapping units, nil otherwise
@@ -210,6 +250,21 @@ class Swarm
 
     axis = overlap_x < overlap_y ? :x : :y
     [axis, push_along(a, b, axis)]
+  end
+
+  # Returns [axis, signed push for the unit] when it overlaps the wall, nil
+  # otherwise; the push leads out of the side the unit overlaps least
+  def wall_overlap(unit, wall)
+    half = UNIT_SIZE / 2
+    overlap_x = [unit[:x] + half, wall[:x] + wall[:w]].min - [unit[:x] - half, wall[:x]].max
+    overlap_y = [unit[:y] + half, wall[:y] + wall[:h]].min - [unit[:y] - half, wall[:y]].max
+    return nil if overlap_x <= OVERLAP_TOLERANCE || overlap_y <= OVERLAP_TOLERANCE
+
+    if overlap_x < overlap_y
+      [:x, unit[:x] < wall[:x] + (wall[:w] / 2) ? -overlap_x : overlap_x]
+    else
+      [:y, unit[:y] < wall[:y] + (wall[:h] / 2) ? -overlap_y : overlap_y]
+    end
   end
 
   # How far b has to move away from a along axis to stop overlapping on it,

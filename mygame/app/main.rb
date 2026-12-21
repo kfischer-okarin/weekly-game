@@ -2,10 +2,16 @@ require 'app/swarm'
 
 SCREEN = { x: 0, y: 0, w: 1280, h: 720 }.freeze
 SWARM_SIZE = 40
+# A wall down the middle with a gap two units wide, too narrow for their personal space
+WALL_GAP = { y: 340, h: 40 }.freeze
+WALLS = [
+  { x: 624, y: 0, w: 32, h: WALL_GAP[:y] },
+  { x: 624, y: WALL_GAP[:y] + WALL_GAP[:h], w: 32, h: 720 - WALL_GAP[:y] - WALL_GAP[:h] }
+].freeze
 
 def tick(args)
   $swarm = nil if args.tick_count.zero?
-  $swarm ||= Swarm.spawn(count: SWARM_SIZE, center: { x: 640, y: 360 }, bounds: SCREEN)
+  $swarm ||= Swarm.spawn(count: SWARM_SIZE, center: { x: 320, y: 360 }, bounds: SCREEN, walls: WALLS)
 
   mouse = args.inputs.mouse
   $swarm.move_to({ x: mouse.x, y: mouse.y }) if mouse.click
@@ -16,6 +22,7 @@ end
 
 def render(args, swarm)
   args.outputs.background_color = [30, 30, 40]
+  args.outputs.sprites << swarm.walls.map { |wall| wall.merge(path: :solid, r: 90, g: 90, b: 100) }
   render_target_marker(args, swarm.target) if swarm.target
   args.outputs.sprites << swarm.units.map { |unit| unit_sprite(unit) }
   args.outputs.labels << { x: 20, y: 700, text: 'Click to lead the swarm', r: 220, g: 220, b: 220 }
@@ -41,7 +48,8 @@ module GameCli
     {
       target: $swarm&.target,
       arrived: $swarm&.units&.count { |unit| unit[:arrived] },
-      overlapping_pairs: $swarm&.overlapping_pairs&.size
+      overlapping_pairs: $swarm&.overlapping_pairs&.size,
+      units_in_walls: $swarm&.units_in_walls&.size
     }
   end
 end
