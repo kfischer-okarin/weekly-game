@@ -4,6 +4,11 @@ require 'app/swarm'
 describe Swarm do
   let(:bounds) { { x: 0, y: 0, w: 1280, h: 720 } }
 
+  # Center distance of the closest pair, measured like the square collision boxes
+  define_helper :closest_distance do |swarm|
+    swarm.units.combination(2).map { |a, b| [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }.min
+  end
+
   test 'pushes overlapping units apart' do
     units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 104, y: 102)]
     swarm = Swarm.new(units: units, bounds: bounds)
@@ -21,7 +26,35 @@ describe Swarm do
     assert.equal! swarm.units[0].slice(:x, :y), { x: 8, y: 712 }
   end
 
-  test 'a swarm settles around the target without overlaps' do
+  test 'spreads units apart to their personal space when there is room' do
+    units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 116, y: 100)]
+    swarm = Swarm.new(units: units, bounds: bounds)
+
+    30.times do
+      swarm.tick
+    end
+
+    assert.true! closest_distance(swarm) >= Swarm::PREFERRED_DISTANCE - 0.01,
+                 "closest distance #{closest_distance(swarm)}"
+  end
+
+  test 'gives up personal space but never overlaps in a corridor too narrow for it' do
+    corridor = { x: 0, y: 300, w: 1280, h: (Swarm::UNIT_SIZE * 2) + 4 }
+    units = Array.new(12) { |i| Swarm.build_unit(x: 20 + (i * 20), y: i.even? ? 308 : 328) }
+    swarm = Swarm.new(units: units, bounds: corridor)
+
+    swarm.move_to({ x: 1000, y: 318 })
+    overlap_ticks = 0
+    600.times do
+      swarm.tick
+      overlap_ticks += 1 unless swarm.overlapping_pairs.empty?
+    end
+
+    assert.equal! overlap_ticks, 0
+    assert.true! swarm.all_arrived?, 'not all units arrived'
+  end
+
+  test 'a swarm settles around the target keeping its personal space' do
     swarm = Swarm.spawn(count: 30, center: { x: 300, y: 300 }, bounds: bounds)
 
     swarm.move_to({ x: 900, y: 400 })
@@ -30,8 +63,9 @@ describe Swarm do
     end
 
     assert.true! swarm.all_arrived?, 'not all units arrived'
-    assert.empty! swarm.overlapping_pairs
-    far_units = swarm.units.reject { |unit| (unit[:x] - 900).abs < 120 && (unit[:y] - 400).abs < 120 }
+    assert.true! closest_distance(swarm) >= Swarm::PREFERRED_DISTANCE - 0.01,
+                 "closest distance #{closest_distance(swarm)}"
+    far_units = swarm.units.reject { |unit| (unit[:x] - 900).abs < 180 && (unit[:y] - 400).abs < 180 }
     assert.empty! far_units
   end
 end

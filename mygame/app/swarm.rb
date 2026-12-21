@@ -1,15 +1,26 @@
 # A group of square units that move toward a shared target without overlapping.
 #
 # Units are hashes with their center in x/y. Each tick they steer toward the
-# target, move, and then get pushed apart wherever they overlap. A unit stops
-# when it reaches the target or bumps into a unit that already stopped close
-# enough to it, so the swarm settles into a clump instead of jostling forever.
+# target, move, drift away from neighbors that come closer than their personal
+# space, and then get pushed apart wherever they overlap. Personal space gives
+# way when there is no room for it; overlaps never do. A unit stops when it
+# reaches the target or comes within personal space of a unit that already
+# stopped close enough to it, so the swarm settles into a clump instead of
+# jostling forever.
 class Swarm
   UNIT_SIZE = 16
   MAX_SPEED = 3.0
   ACCELERATION = 0.4
   SLOWDOWN_DISTANCE = 48
-  COLLISION_PASSES = 4
+  # Gap between the edges of neighbors when they have room for it
+  PERSONAL_SPACE = 8
+  PREFERRED_DISTANCE = UNIT_SIZE + PERSONAL_SPACE
+  # Most a unit drifts per tick to regain its personal space: below MAX_SPEED,
+  # so steering still squeezes units together when it has to
+  SPREAD_SPEED = 1.0
+  # Collision passes stop early once nothing overlaps; long chains of pressed
+  # units need many passes to pass a push along
+  MAX_COLLISION_PASSES = 40
   # Units touching edge to edge differ from UNIT_SIZE by float rounding
   OVERLAP_TOLERANCE = 0.01
   # How far from the target a unit may stop, relative to the clump's expected radius
@@ -46,11 +57,12 @@ class Swarm
       steer(unit)
       move(unit)
     end
-    COLLISION_PASSES.times do
-      resolve_collisions
-    end
+    keep_personal_space
     @units.each do |unit|
       keep_in_bounds(unit)
+    end
+    MAX_COLLISION_PASSES.times do
+      break unless resolve_collisions
     end
     update_arrivals
   end
@@ -94,53 +106,131 @@ class Swarm
     unit[:y] += unit[:vy]
   end
 
-  # Pushes each overlapping pair apart along the axis where they overlap least
+  # Moves units that are closer than PREFERRED_DISTANCE away from each other,
+  # each by at most SPREAD_SPEED per tick
+  def keep_personal_space
+    drifts = Array.new(@units.size) { [0.0, 0.0] }
+    @units.each_with_index do |a, i|
+      ((i + 1)...@units.size).each do |j|
+        drift_x, drift_y = spread_drift(a, @units[j])
+        drifts[i][0] -= drift_x
+        drifts[i][1] -= drift_y
+        drifts[j][0] += drift_x
+        drifts[j][1] += drift_y
+      end
+    end
+    @units.zip(drifts).each do |unit, drift|
+      apply_drift(unit, *drift)
+    end
+  end
+
+  # How far b should move away from a (a moves the opposite way), splitting
+  # the missing distance between them
+  def spread_drift(a, b)
+    dx = b[:x] - a[:x]
+    dy = b[:y] - a[:y]
+    missing = PREFERRED_DISTANCE - [dx.abs, dy.abs].max
+    distance = Math.sqrt((dx * dx) + (dy * dy))
+    return [0.0, 0.0] if missing <= 0 || distance.zero?
+
+    scale = missing / 2 / distance
+    [dx * scale, dy * scale]
+  end
+
+  def apply_drift(unit, drift_x, drift_y)
+    length = Math.sqrt((drift_x * drift_x) + (drift_y * drift_y))
+    return if length.zero?
+
+    scale = [1.0, SPREAD_SPEED / length].min
+    unit[:x] += drift_x * scale
+    unit[:y] += drift_y * scale
+  end
+
+  # Pushes each overlapping pair apart; returns whether any pair overlapped
   def resolve_collisions
+    found_overlap = false
     @units.each_with_index do |a, i|
       ((i + 1)...@units.size).each do |j|
         b = @units[j]
-        amount = overlap(a, b)
-        next unless amount
+        next unless overlap(a, b)
 
-        axis, push = amount
-        half = push / 2
-        a[axis] -= half
-        b[axis] += half
+        separate(a, b)
+        found_overlap = true
       end
     end
+    found_overlap
+  end
+
+  # Pushes apart along the axis where they overlap least, or along the other
+  # axis when the bounds block that one
+  def separate(a, b)
+    axis, push = overlap(a, b)
+    missing = push_apart(a, b, axis, push)
+    return if missing.abs <= OVERLAP_TOLERANCE
+
+    other_axis = axis == :x ? :y : :x
+    push_apart(a, b, other_axis, push_along(a, b, other_axis))
+  end
+
+  # Moves a by -push/2 and b by +push/2 along axis; when the bounds stop one
+  # of them, the other moves further. Returns the push the bounds prevented.
+  def push_apart(a, b, axis, push)
+    shift_a = shift_within_bounds(a, axis, -push / 2)
+    shift_b = shift_within_bounds(b, axis, push + shift_a)
+    shift_a += shift_within_bounds(a, axis, -(push - (shift_b - shift_a)))
+    push - (shift_b - shift_a)
+  end
+
+  # Returns the distance the unit actually moved
+  def shift_within_bounds(unit, axis, amount)
+    before = unit[axis]
+    unit[axis] = (before + amount).clamp(*bounds_range(axis))
+    unit[axis] - before
   end
 
   # Returns [axis, signed push for b] for overlapping units, nil otherwise
   def overlap(a, b)
-    dx = b[:x] - a[:x]
-    dy = b[:y] - a[:y]
-    overlap_x = UNIT_SIZE - dx.abs
-    overlap_y = UNIT_SIZE - dy.abs
+    overlap_x = UNIT_SIZE - (b[:x] - a[:x]).abs
+    overlap_y = UNIT_SIZE - (b[:y] - a[:y]).abs
     return nil if overlap_x <= OVERLAP_TOLERANCE || overlap_y <= OVERLAP_TOLERANCE
 
-    if overlap_x < overlap_y
-      [:x, dx.negative? ? -overlap_x : overlap_x]
-    else
-      [:y, dy.negative? ? -overlap_y : overlap_y]
-    end
+    axis = overlap_x < overlap_y ? :x : :y
+    [axis, push_along(a, b, axis)]
+  end
+
+  # How far b has to move away from a along axis to stop overlapping on it,
+  # signed by direction; only meaningful when they overlap on that axis
+  def push_along(a, b, axis)
+    delta = b[axis] - a[axis]
+    amount = UNIT_SIZE - delta.abs
+    delta.negative? ? -amount : amount
   end
 
   def keep_in_bounds(unit)
+    unit[:x] = unit[:x].clamp(*bounds_range(:x))
+    unit[:y] = unit[:y].clamp(*bounds_range(:y))
+  end
+
+  # Lowest and highest center coordinate along axis that keeps a unit inside
+  def bounds_range(axis)
     half = UNIT_SIZE / 2
-    unit[:x] = unit[:x].clamp(@bounds[:x] + half, @bounds[:x] + @bounds[:w] - half)
-    unit[:y] = unit[:y].clamp(@bounds[:y] + half, @bounds[:y] + @bounds[:h] - half)
+    if axis == :x
+      [@bounds[:x] + half, @bounds[:x] + @bounds[:w] - half]
+    else
+      [@bounds[:y] + half, @bounds[:y] + @bounds[:h] - half]
+    end
   end
 
   def update_arrivals
     return unless @target
 
-    settle_radius = UNIT_SIZE * Math.sqrt(@units.size) * SETTLE_RADIUS_FACTOR
+    settle_radius = PREFERRED_DISTANCE * Math.sqrt(@units.size) * SETTLE_RADIUS_FACTOR
     @units.each do |unit|
       next if unit[:arrived]
 
       distance = distance_to_target(unit)
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
-                       (distance < settle_radius && touches_arrived_unit?(unit))
+                       (distance < settle_radius && near_arrived_unit?(unit))
     end
   end
 
@@ -150,8 +240,8 @@ class Swarm
     Math.sqrt((dx * dx) + (dy * dy))
   end
 
-  def touches_arrived_unit?(unit)
-    reach = UNIT_SIZE + 1
+  def near_arrived_unit?(unit)
+    reach = PREFERRED_DISTANCE + 1
     @units.any? do |other|
       other[:arrived] && !other.equal?(unit) &&
         (other[:x] - unit[:x]).abs <= reach && (other[:y] - unit[:y]).abs <= reach
