@@ -34,8 +34,13 @@ scripts/game stop
 By default it only controls the instance it started: if another process already listens on the port, `start` refuses and
 leaves it alone. `doctor` also reports when the game has written `mygame/errors/last.txt` since the start.
 
+To start on another port, e.g. because your own session already uses the configured one, put `--port` before `start`:
+`scripts/game --port 9012 start`. The script remembers the port, so later commands need no `--port`. It passes the port
+to the engine through `mygame/user_cvars.txt`, which DragonRuby reads after `metadata/cvars.txt` (undocumented, checked
+in DragonRuby 7.24), and removes that file again once the game runs.
+
 To use a game you started yourself, put `--attach` before the command, e.g. `scripts/game --attach screenshot bug/01`.
-Every command except `start` and `stop` works that way.
+Every command except `start` and `stop` works that way. Add `--port N` when that game listens on another port.
 
 It needs `curl`, `jq`, `lsof` and `python3` (for `pixel`).
 

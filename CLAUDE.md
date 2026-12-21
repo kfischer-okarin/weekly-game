@@ -34,6 +34,7 @@ scripts/game stop
 ```
 
 - It only touches the instance it started. `--attach` before a command uses whatever game listens on the port instead; that is usually the user's own session, so only use it when the user asks.
+- When `start` says the port is taken by a process it did not start, start on a free port with `scripts/game --port N start`; later commands reuse that port.
 - Wait on game state with `wait-until`, never with `sleep`.
 - A game can define a top-level `GameCli` module with `self.state` (a Hash added to `state`) and `self.setup(name)` (named starting points for `reset`). See README.md.
 

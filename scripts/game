@@ -9,16 +9,33 @@ SCREENSHOT_DIR="$STATE_DIR/screenshots"
 PID_FILE="$STATE_DIR/instance.pid"
 LOG_FILE="$STATE_DIR/instance.log"
 ERROR_FILE="$ROOT/mygame/errors/last.txt"
-PORT="$(sed -n 's/^webserver\.port=//p' "$ROOT/mygame/metadata/cvars.txt" 2>/dev/null)"
-PORT="${PORT:-9001}"
-EVAL_URL="http://localhost:$PORT/dragon/eval/"
+PORT_FILE="$STATE_DIR/instance.port"
+# Read by the engine after metadata/cvars.txt; start writes it only while the engine boots
+USER_CVARS_FILE="$ROOT/mygame/user_cvars.txt"
+CONFIGURED_PORT="$(sed -n 's/^webserver\.port=//p' "$ROOT/mygame/metadata/cvars.txt" 2>/dev/null)"
+CONFIGURED_PORT="${CONFIGURED_PORT:-9001}"
+PORT=""
+EVAL_URL=""
 ATTACH=false
 
 main() {
-  if [ "${1:-}" = "--attach" ]; then
-    ATTACH=true
-    shift
-  fi
+  local requested_port=""
+  while true; do
+    case "${1:-}" in
+      --attach)
+        ATTACH=true
+        shift
+        ;;
+      --port)
+        requested_port="${2:-}"
+        [[ "$requested_port" =~ ^[0-9]+$ ]] || usage
+        shift 2
+        ;;
+      *) break ;;
+    esac
+  done
+  PORT="$(resolve_port "$requested_port")"
+  EVAL_URL="http://localhost:$PORT/dragon/eval/"
   local command="${1:-}"
   shift || true
   case "$command" in
@@ -38,9 +55,12 @@ main() {
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: scripts/game [--attach] <command>
+Usage: scripts/game [--attach] [--port N] <command>
   --attach                    Use whatever game listens on the port, e.g. one you started
                               yourself, instead of the instance this script started
+  --port N                    With start, launch the instance on port N instead of webserver.port
+                              from mygame/metadata/cvars.txt; later commands reuse that port.
+                              With --attach, the port the game you started listens on
   start [--headless]         Launch an instance owned by this script and wait until it ticks
   doctor                      Check the instance is ours, alive, answering, and error-free
   press [--player N] <button>...
@@ -68,7 +88,7 @@ start() {
   fi
 
   if instance_alive; then
-    echo "Instance already running (PID $(cat "$PID_FILE"))."
+    echo "Instance already running (PID $(cat "$PID_FILE"), port $(cat "$PORT_FILE" 2>/dev/null || echo "$CONFIGURED_PORT"))."
     return 0
   fi
 
@@ -76,11 +96,22 @@ start() {
   port_owner="$(port_owner)"
   if [ -n "$port_owner" ]; then
     echo "Port $PORT is owned by PID $port_owner, which this script did not start." >&2
-    echo "Leaving it alone; stop it yourself if it should go." >&2
+    echo "Leaving it alone; stop it yourself if it should go, or start on another port with --port N." >&2
     exit 1
   fi
 
+  if [ "$PORT" != "$CONFIGURED_PORT" ]; then
+    if [ -e "$USER_CVARS_FILE" ]; then
+      echo "$USER_CVARS_FILE already exists, and --port would overwrite it." >&2
+      echo "Remove it, or set the port there yourself and start without --port." >&2
+      exit 1
+    fi
+    printf 'webserver.port=%s\n' "$PORT" >"$USER_CVARS_FILE"
+    trap 'rm -f "$USER_CVARS_FILE"' EXIT
+  fi
+
   mkdir -p "$STATE_DIR"
+  echo "$PORT" >"$PORT_FILE"
   local frontmost_app
   frontmost_app="$(frontmost_app_name)"
   local video_env=()
@@ -98,7 +129,7 @@ start() {
     fi
     if [ "$(eval_ruby 'Kernel.tick_count > 1' 2>/dev/null)" = "true" ]; then
       $headless || return_focus_to "$frontmost_app"
-      echo "Instance ready (PID $(cat "$PID_FILE"), log $LOG_FILE)."
+      echo "Instance ready (PID $(cat "$PID_FILE"), port $PORT, log $LOG_FILE)."
       return 0
     fi
     sleep 0.5
@@ -317,7 +348,7 @@ stop() {
     done
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
   fi
-  rm -f "$PID_FILE"
+  rm -f "$PID_FILE" "$PORT_FILE"
   echo "Stopped PID $pid."
 }
 
@@ -352,6 +383,17 @@ return_focus_to() {
   [ -n "$1" ] || return 0
   osascript -e "tell application \"$1\" to activate" >/dev/null 2>&1 ||
     echo "Could not hand focus back to $1. Keystrokes now reach the game window." >&2
+}
+
+# --port wins; otherwise the port the running instance was started on, then cvars.txt
+resolve_port() {
+  if [ -n "$1" ]; then
+    echo "$1"
+  elif ! $ATTACH && instance_alive && [ -s "$PORT_FILE" ]; then
+    cat "$PORT_FILE"
+  else
+    echo "$CONFIGURED_PORT"
+  fi
 }
 
 port_owner() {
