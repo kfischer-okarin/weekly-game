@@ -25,7 +25,8 @@ def render(args, swarm)
   args.outputs.sprites << swarm.walls.map { |wall| wall.merge(path: :solid, r: 90, g: 90, b: 100) }
   render_target_marker(args, swarm.target) if swarm.target
   args.outputs.sprites << swarm.units.map { |unit| unit_sprite(unit) }
-  args.outputs.labels << { x: 20, y: 700, text: 'Click to lead the swarm', r: 220, g: 220, b: 220 }
+  args.outputs.labels << { x: 20, y: 40, text: 'Click to lead the swarm', r: 220, g: 220, b: 220 }
+  args.outputs.debug << "FPS: #{args.gtk.current_framerate.to_sf}"
 end
 
 def render_target_marker(args, target)
