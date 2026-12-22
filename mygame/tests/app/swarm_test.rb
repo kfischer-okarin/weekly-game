@@ -18,6 +18,16 @@ describe Swarm do
     assert.empty! swarm.overlapping_pairs
   end
 
+  test 'does not turn being pushed apart into speed' do
+    units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 101, y: 100)]
+    swarm = Swarm.new(units: units, bounds: bounds)
+
+    swarm.tick
+
+    speeds = swarm.units.map { |unit| Math.sqrt((unit[:vx]**2) + (unit[:vy]**2)) }
+    assert.true! speeds.max <= Swarm::ACCELERATION + 0.01, "speeds #{speeds}"
+  end
+
   test 'keeps units inside the bounds' do
     swarm = Swarm.new(units: [Swarm.build_unit(x: -50, y: 900)], bounds: bounds)
 

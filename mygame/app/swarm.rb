@@ -159,12 +159,17 @@ class Swarm
   end
 
   # A blocked unit loses its speed instead of pressing into the crowd with
-  # full force every tick, which collisions could not push back in time
+  # full force every tick, which collisions could not push back in time.
+  # Collisions never add speed: units pushed apart would fly off otherwise.
   def keep_actual_velocities(starts)
     @units.zip(starts).each do |unit, (start_x, start_y)|
-      unit[:vx] = unit[:x] - start_x
-      unit[:vy] = unit[:y] - start_y
+      steered_speed = speed_of(unit)
+      unit[:vx], unit[:vy] = limit_length(unit[:x] - start_x, unit[:y] - start_y, steered_speed)
     end
+  end
+
+  def speed_of(unit)
+    Math.sqrt((unit[:vx] * unit[:vx]) + (unit[:vy] * unit[:vy]))
   end
 
   # Pushes each overlapping pair apart and units out of walls; returns whether
@@ -310,7 +315,7 @@ class Swarm
   end
 
   def blocked?(unit)
-    Math.sqrt((unit[:vx] * unit[:vx]) + (unit[:vy] * unit[:vy])) < BLOCKED_SPEED
+    speed_of(unit) < BLOCKED_SPEED
   end
 
   def distance_to_target(unit)
