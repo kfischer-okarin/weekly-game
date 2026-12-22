@@ -51,6 +51,9 @@ class Swarm
   # may still move up.
   PATIENCE = 15
   OUTER_PATIENCE = 60
+  # It takes a unit this many ticks up to three times as many to notice that one
+  # next to it has stopped
+  MIN_REACTION_TICKS = 8
   # With this many stopped units around it, a unit is inside the crowd and stops.
   # At the edge of the crowd there are up to three.
   SURROUNDING_UNITS = 4
@@ -150,7 +153,10 @@ class Swarm
     @units.each do |unit|
       unit[:waypoint] = nil
       update_waypoint(unit)
-      unit.merge!(arrived: false, resting: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit))
+      unit.merge!(
+        arrived: false, resting: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit),
+        arrived_at: 0, reaction_ticks: MIN_REACTION_TICKS + rand(MIN_REACTION_TICKS * 2)
+      )
     end
     @jam_avoider = JamAvoider.new(
       units: @units, graph: @map.graph_for(UNIT_RADIUS), target: @target, index: @index,
@@ -496,9 +502,20 @@ class Swarm
       update_waiting(unit, distance)
       patience = distance < @settle_radius ? PATIENCE : OUTER_PATIENCE
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
-                       (unit[:waiting] > patience && near_arrived_unit?(unit)) ||
+                       (unit[:waiting] > patience && notices_stopped_unit?(unit)) ||
                        inside_stopped_crowd?(unit) ||
                        (unit[:unreachable] && blocked?(unit))
+      unit[:arrived_at] = @ticks if unit[:arrived]
+    end
+  end
+
+  # Units need a moment until they notice that one next to them has stopped.
+  # Without that, a whole queue would stop at once with the first of them.
+  def notices_stopped_unit?(unit)
+    noticed_until = @ticks - unit[:reaction_ticks]
+    @index.neighbors_of(unit).any? do |other|
+      other[:arrived] && other[:arrived_at] <= noticed_until &&
+        distance_between(unit, other) <= PREFERRED_DISTANCE + 1
     end
   end
 
@@ -523,8 +540,8 @@ class Swarm
   end
 
   # Counts for how many ticks the unit has not gotten closer to the target.
-  # Units stuck in the back count too, so once the ones in front of them stop,
-  # they stop right away instead of pushing on.
+  # Units stuck in the back count too, so once they notice that the ones in front
+  # of them stopped, they stop as well instead of pushing on.
   def update_waiting(unit, distance)
     if distance < unit[:closest] - PROGRESS
       unit[:closest] = distance

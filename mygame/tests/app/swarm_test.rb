@@ -280,6 +280,27 @@ describe Swarm do
     assert.true! swarm.all_arrived?, "#{swarm.units.count { |unit| !unit[:arrived] }} units still push"
   end
 
+  test 'a queue stops one after another instead of all at once' do
+    corridor = GameMap.new(bounds: { x: 0, y: 300, w: 2000, h: 36 })
+    units = Array.new(80) { |i| Swarm.build_unit(x: 20 + (i.idiv(2) * 20), y: i.even? ? 308 : 328) }
+    swarm = Swarm.new(units: units, map: corridor)
+    swarm.move_to({ x: 1900, y: 318 })
+    # As if they had been stuck for a long time, when the first ones stop
+    units.each do |unit|
+      unit.merge!(waiting: 200, closest: 0)
+    end
+    units.last(2).each do |unit|
+      unit[:arrived] = true
+    end
+
+    20.times do
+      swarm.tick
+    end
+
+    stopped = units.count { |unit| unit[:arrived] }
+    assert.true! stopped.between?(3, 25), "#{stopped} of 80 stopped within 20 ticks"
+  end
+
   test 'a settled swarm comes to rest' do
     swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, map: open_map)
     swarm.move_to({ x: 600, y: 400 })
