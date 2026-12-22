@@ -9,6 +9,9 @@ describe Swarm do
     swarm.units.combination(2).map { |a, b| [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }.min
   end
 
+  # Stopped units rest without their full personal space, but keep most of it
+  let(:resting_distance) { Swarm::UNIT_SIZE + (Swarm::PERSONAL_SPACE / 2) }
+
   test 'spawns units with their personal space, so they stay where they are' do
     swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, bounds: bounds)
     spawned = swarm.units.map(&:dup)
@@ -55,8 +58,7 @@ describe Swarm do
       swarm.tick
     end
 
-    assert.true! closest_distance(swarm) >= Swarm::PREFERRED_DISTANCE - 0.01,
-                 "closest distance #{closest_distance(swarm)}"
+    assert.true! closest_distance(swarm) >= resting_distance, "closest distance #{closest_distance(swarm)}"
   end
 
   test 'gives up personal space but never overlaps in a corridor too narrow for it' do
@@ -100,7 +102,35 @@ describe Swarm do
 
     assert.equal! overlap_ticks, 0
     assert.true! swarm.all_arrived?, 'not all units arrived'
-    assert.empty! swarm.units.select { |unit| unit[:x] < 656 }
+    assert.empty!(swarm.units.select { |unit| unit[:x] < 656 })
+
+    swarm.move_to({ x: 300, y: 360 })
+    1500.times do
+      swarm.tick
+    end
+
+    assert.empty!(swarm.units.select { |unit| unit[:x] > 624 })
+  end
+
+  test 'a settled swarm comes to rest' do
+    swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, bounds: bounds)
+    swarm.move_to({ x: 600, y: 400 })
+    1000.times do
+      swarm.tick
+      break if swarm.all_arrived?
+    end
+    500.times do
+      swarm.tick
+    end
+    resting = swarm.units.map(&:dup)
+
+    100.times do
+      swarm.tick
+    end
+
+    assert.true! swarm.all_arrived?, 'not all units arrived'
+    moved = swarm.units.zip(resting).map { |a, b| [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }.max
+    assert.true! moved <= 0.01, "a unit moved #{moved}"
   end
 
   test 'a swarm settles around the target keeping its personal space' do
@@ -112,8 +142,7 @@ describe Swarm do
     end
 
     assert.true! swarm.all_arrived?, 'not all units arrived'
-    assert.true! closest_distance(swarm) >= Swarm::PREFERRED_DISTANCE - 0.01,
-                 "closest distance #{closest_distance(swarm)}"
+    assert.true! closest_distance(swarm) >= resting_distance, "closest distance #{closest_distance(swarm)}"
     far_units = swarm.units.reject { |unit| (unit[:x] - 900).abs < 180 && (unit[:y] - 400).abs < 180 }
     assert.empty! far_units
   end

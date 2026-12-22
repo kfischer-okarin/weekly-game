@@ -39,6 +39,9 @@ class Swarm
   # target at this speed where there is room, so the clump gathers around the
   # target instead of growing toward where units came from, e.g. into a gap
   CREEP_SPEED = 0.5
+  # A stopped unit stays put until a neighbor takes more than this much of its
+  # personal space, so small shifts do not ripple through a settled clump
+  REST_SLACK = 2
 
   attr_reader :units, :target, :bounds, :walls
 
@@ -113,12 +116,32 @@ class Swarm
 
   # Turns the unit's velocity toward the one it wants, by at most ACCELERATION
   def steer(unit)
-    goal_x, goal_y = goal_velocity(unit)
-    away_x, away_y = separation_velocity(unit)
-    wanted_x, wanted_y = limit_length(goal_x + away_x, goal_y + away_y, MAX_SPEED)
+    wanted_x, wanted_y = wanted_velocity(unit)
     change_x, change_y = limit_length(wanted_x - unit[:vx], wanted_y - unit[:vy], ACCELERATION)
     unit[:vx] += change_x
     unit[:vy] += change_y
+  end
+
+  def wanted_velocity(unit)
+    goal_x, goal_y = goal_velocity(unit)
+    return [goal_x, goal_y] if ignores_personal_space?(unit)
+
+    away_x, away_y = separation_velocity(unit)
+    limit_length(goal_x + away_x, goal_y + away_y, MAX_SPEED)
+  end
+
+  # Stopped units do while they are not crowded. Moving ones do when they are
+  # stuck: keeping their distance, they can hold each other back at a gap.
+  def ignores_personal_space?(unit)
+    unit[:arrived] ? !crowded?(unit) : blocked?(unit)
+  end
+
+  def crowded?(unit)
+    closest_allowed = PREFERRED_DISTANCE - REST_SLACK
+    @units.any? do |other|
+      !other.equal?(unit) &&
+        (other[:x] - unit[:x]).abs < closest_allowed && (other[:y] - unit[:y]).abs < closest_allowed
+    end
   end
 
   # Toward the target: slowing down near it while moving, creeping when it
@@ -129,7 +152,7 @@ class Swarm
     distance = distance_to_target(unit)
     speed = if !unit[:arrived]
               MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0)
-            elsif distance > settle_radius
+            elsif distance > settle_radius && !way_blocked?(unit)
               CREEP_SPEED
             else
               0.0
@@ -137,6 +160,18 @@ class Swarm
     return [0.0, 0.0] if speed.zero? || distance.zero?
 
     [(@target[:x] - unit[:x]) / distance * speed, (@target[:y] - unit[:y]) / distance * speed]
+  end
+
+  # Whether a neighbor on the target's side leaves no room to get closer
+  def way_blocked?(unit)
+    target_x = @target[:x] - unit[:x]
+    target_y = @target[:y] - unit[:y]
+    @units.any? do |other|
+      dx = other[:x] - unit[:x]
+      dy = other[:y] - unit[:y]
+      dx.abs < PREFERRED_DISTANCE && dy.abs < PREFERRED_DISTANCE &&
+        ((dx * target_x) + (dy * target_y)).positive?
+    end
   end
 
   # Away from every neighbor closer than PREFERRED_DISTANCE, faster the less
