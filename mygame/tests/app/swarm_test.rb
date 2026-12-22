@@ -9,6 +9,17 @@ describe Swarm do
     swarm.units.combination(2).map { |a, b| [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }.min
   end
 
+  test 'spawns units with their personal space, so they stay where they are' do
+    swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, bounds: bounds)
+    spawned = swarm.units.map(&:dup)
+
+    30.times do
+      swarm.tick
+    end
+
+    assert.equal! swarm.units, spawned
+  end
+
   test 'pushes overlapping units apart' do
     units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 104, y: 102)]
     swarm = Swarm.new(units: units, bounds: bounds)

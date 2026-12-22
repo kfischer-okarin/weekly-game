@@ -50,13 +50,25 @@ class Swarm
     @target = nil
   end
 
+  # Scatters units around center, each with its personal space
   def self.spawn(count:, center:, bounds:, walls: [])
-    units = Array.new(count) do
+    units = []
+    radius = 0.0
+    while units.size < count
       angle = rand * 2 * Math::PI
-      distance = rand * UNIT_SIZE * Math.sqrt(count)
-      build_unit(x: center[:x] + (Math.cos(angle) * distance), y: center[:y] + (Math.sin(angle) * distance))
+      distance = rand * radius
+      unit = build_unit(x: center[:x] + (Math.cos(angle) * distance), y: center[:y] + (Math.sin(angle) * distance))
+      if units.any? { |other| crowds?(unit, other) }
+        radius += 1
+      else
+        units << unit
+      end
     end
     new(units: units, bounds: bounds, walls: walls)
+  end
+
+  def self.crowds?(unit, other)
+    (unit[:x] - other[:x]).abs < PREFERRED_DISTANCE && (unit[:y] - other[:y]).abs < PREFERRED_DISTANCE
   end
 
   def self.build_unit(x:, y:)
