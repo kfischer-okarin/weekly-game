@@ -8,10 +8,10 @@ require 'app/spatial_index'
 # closer than their personal space, and turns its velocity toward it. Then the
 # units move one after another, each until it touches something, so they never
 # run into each other; only units that already start out overlapping get pushed
-# apart. Personal space gives way when there is no room for it. A unit stops when it
-# reaches the target or comes within personal space of a unit that already
-# stopped close enough to it, so the swarm settles into a clump instead of
-# jostling forever.
+# apart. Personal space gives way when there is no room for it. A unit stops when
+# it reaches the target, or when it is next to a stopped unit and has not gotten
+# any closer for a while. So stopping spreads outward from the target, but every
+# unit first gets as close as it can.
 class Swarm
   # Diameter: units are circles
   UNIT_SIZE = 16
@@ -45,6 +45,17 @@ class Swarm
   # reach with all its personal space. Less, because stopped units stand closer
   # together, and a clump that spreads too far plugs the gap units come from.
   SETTLE_RADIUS_FACTOR = 0.8
+  # A unit next to a stopped one stops too when it got no closer to the target
+  # for this many ticks. Further out it takes longer, because the crowd in front
+  # may still move up.
+  PATIENCE = 15
+  OUTER_PATIENCE = 60
+  # A unit that gets no closer slows down over this many ticks, to this share of
+  # its speed
+  CALM_DOWN_TICKS = 40
+  MIN_EAGERNESS = 0.4
+  # By how much a unit has to get closer for it to count
+  PROGRESS = 2
   # Side length of the squares that the space around the target is measured in
   SPOT_SIZE = 40
   # In how many ticks each unit looks for its way once
@@ -119,8 +130,8 @@ class Swarm
     @routes = @map.routes_to(@target, UNIT_RADIUS)
     @settle_radius = settle_radius
     @units.each do |unit|
-      unit.merge!(arrived: false, giving_way: 0)
       update_waypoint(unit)
+      unit.merge!(arrived: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit))
     end
   end
 
@@ -209,7 +220,7 @@ class Swarm
   # Stopped units do while they are not crowded. Moving ones do when they are
   # stuck: keeping their distance, they can hold each other back at a gap.
   def ignores_personal_space?(unit)
-    unit[:arrived] ? !crowded?(unit) : blocked?(unit)
+    unit[:arrived] ? !crowded?(unit) : blocked?(unit) && !near_arrived_unit?(unit)
   end
 
   def crowded?(unit)
@@ -223,7 +234,7 @@ class Swarm
 
     distance = distance_to_target(unit)
     speed = if !unit[:arrived]
-              MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0)
+              MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0) * eagerness(unit)
             elsif distance > @settle_radius && !way_blocked?(unit)
               CREEP_SPEED
             else
@@ -233,6 +244,12 @@ class Swarm
 
     direction_x, direction_y = direction_between(unit, unit[:waypoint])
     [direction_x * speed, direction_y * speed]
+  end
+
+  # Which share of its speed a unit uses: less the longer it gets no closer, so
+  # a crowd that cannot move up calms down instead of pushing on
+  def eagerness(unit)
+    1.0 - ((1.0 - MIN_EAGERNESS) * [unit[:waiting] / CALM_DOWN_TICKS, 1.0].min)
   end
 
   # Whether a neighbor in the direction the unit has to go leaves no room there
@@ -388,9 +405,23 @@ class Swarm
       next if unit[:arrived]
 
       distance = distance_to_target(unit)
+      update_waiting(unit, distance)
+      patience = distance < @settle_radius ? PATIENCE : OUTER_PATIENCE
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
-                       (distance < @settle_radius && near_arrived_unit?(unit)) ||
+                       (unit[:waiting] > patience && near_arrived_unit?(unit)) ||
                        (unit[:unreachable] && blocked?(unit))
+    end
+  end
+
+  # Counts for how many ticks the unit has not gotten closer to the target.
+  # Units stuck in the back count too, so once the ones in front of them stop,
+  # they stop right away instead of pushing on.
+  def update_waiting(unit, distance)
+    if distance < unit[:closest] - PROGRESS
+      unit[:closest] = distance
+      unit[:waiting] = 0
+    else
+      unit[:waiting] += 1
     end
   end
 

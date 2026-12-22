@@ -174,6 +174,36 @@ describe Swarm do
     end
   end
 
+  test 'units arriving in a queue gather around the target instead of stopping in line' do
+    target = { x: 900, y: 360 }
+    # Averaged, because it varies: about 51 like this, 62 when they stop in line
+    furthest_stops = Array.new(5) do
+      units = Array.new(40) { |i| Swarm.build_unit(x: 480 - (i.idiv(2) * 24) + rand, y: (i.even? ? 348 : 372) + rand) }
+      swarm = Swarm.new(units: units, map: open_map)
+      swarm.move_to(target)
+      600.times do
+        swarm.tick
+        break if swarm.units.count { |unit| unit[:arrived] } >= 12
+      end
+      swarm.units.select { |unit| unit[:arrived] }.map { |unit| Geometry.distance(unit, target) }.max
+    end
+
+    average = furthest_stops.inject(:+) / furthest_stops.size
+    assert.true! average < 57, "the first units stopped up to #{average.round}px from the target"
+  end
+
+  test 'the back of a big crowd stops soon after it cannot get closer' do
+    swarm = Swarm.spawn(count: 250, center: { x: 300, y: 360 }, map: open_map)
+
+    swarm.move_to({ x: 900, y: 360 })
+    920.times do
+      swarm.tick
+      break if swarm.all_arrived?
+    end
+
+    assert.true! swarm.all_arrived?, "#{swarm.units.count { |unit| !unit[:arrived] }} units still push"
+  end
+
   test 'a settled swarm comes to rest' do
     swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, map: open_map)
     swarm.move_to({ x: 600, y: 400 })
