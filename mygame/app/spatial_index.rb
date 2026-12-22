@@ -28,6 +28,16 @@ class SpatialIndex
     @neighbors[item[:spatial_id]]
   end
 
+  # The other items up to that center distance away, also beyond the reach. Much
+  # slower than neighbors_of, so only for a few items at a time.
+  def within(item, distance)
+    # Finds every rect that overlaps, so also some that are too far away
+    area = { x: item[:x], y: item[:y], w: distance * 2, h: distance * 2, anchor_x: 0.5, anchor_y: 0.5 }
+    Geometry.find_all_intersect_rect(area, @items).select do |other|
+      !other.equal?(item) && ((item[:x] - other[:x])**2) + ((item[:y] - other[:y])**2) <= distance**2
+    end
+  end
+
   # Every pair of items whose rects touch or overlap, once
   def touching_pairs
     pairs = []

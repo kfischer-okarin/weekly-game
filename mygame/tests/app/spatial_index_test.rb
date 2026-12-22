@@ -23,6 +23,15 @@ describe SpatialIndex do
     assert.equal! index.touching_pairs.map { |pair| ids(pair) }.sort, expected_pairs.map { |pair| ids(pair) }.sort
   end
 
+  test 'finds items further away than the reach' do
+    items = Array.new(200) { square(rand * 400, rand * 400) }
+    index = SpatialIndex.new(items, reach: 26)
+
+    expected = items.drop(1).select { |other| Geometry.distance(items[0], other) <= 60 }
+
+    assert.equal! ids(index.within(items[0], 60)), ids(expected)
+  end
+
   test 'finds new neighbors after an update' do
     items = [square(100, 100), square(200, 100)]
     index = SpatialIndex.new(items, reach: 26)

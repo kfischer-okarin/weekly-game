@@ -53,6 +53,10 @@ class Swarm
   # With this many stopped units around it, a unit is inside the crowd and stops.
   # At the edge of the crowd there are up to three.
   SURROUNDING_UNITS = 4
+  # A unit is inside the crowd, too, when it passed stopped ones on both sides:
+  # up to this far away, and this much further from the target than the unit
+  PASSING_REACH = 60
+  PASSED_DISTANCE = 12
   # A unit that gets no closer slows down over this many ticks, to this share of
   # its speed
   CALM_DOWN_TICKS = 40
@@ -420,7 +424,21 @@ class Swarm
   # Stopped units step aside when they get crowded, so without this a unit could
   # push its way through all of them, getting closer all the time
   def inside_stopped_crowd?(unit)
-    @index.neighbors_of(unit).count { |other| other[:arrived] } >= SURROUNDING_UNITS
+    stopped_neighbors = @index.neighbors_of(unit).count { |other| other[:arrived] }
+    stopped_neighbors >= SURROUNDING_UNITS || (stopped_neighbors.positive? && passed_on_both_sides?(unit))
+  end
+
+  # Whether the unit has passed stopped ones to its left and to its right. That
+  # also finds units in the middle of a group that pushes into the crowd, which
+  # have more moving than stopped ones around them.
+  def passed_on_both_sides?(unit)
+    passed_from = distance_to_target(unit) + PASSED_DISTANCE
+    way_x, way_y = direction_between(unit, unit[:waypoint])
+    stopped = @index.within(unit, PASSING_REACH).select { |other| other[:arrived] }
+    passed = stopped.select { |other| distance_to_target(other) > passed_from }
+    # How far each of them is to the left of the unit's way, negative for right
+    sides = passed.map { |other| (way_x * (other[:y] - unit[:y])) - (way_y * (other[:x] - unit[:x])) }
+    sides.any? { |side| side > UNIT_RADIUS } && sides.any? { |side| side < -UNIT_RADIUS }
   end
 
   # Counts for how many ticks the unit has not gotten closer to the target.

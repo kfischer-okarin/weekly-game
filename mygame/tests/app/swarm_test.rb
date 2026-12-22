@@ -213,6 +213,28 @@ describe Swarm do
     assert.true! pushed.max < 30, "a unit pushed through the crowd for #{pushed.max.round}px"
   end
 
+  test 'a group does not push its way through the stopped crowd either' do
+    crowd = Array.new(100) { |i| Swarm.build_unit(x: 792 + ((i % 10) * 24), y: 252 + (i.idiv(10) * 24)) }
+    # Four next to each other, so that the inner ones never touch the crowd's sides
+    group = Array.new(16) { |i| Swarm.build_unit(x: 768 - (i.idiv(4) * 20), y: 330 + ((i % 4) * 20)) }
+    swarm = Swarm.new(units: crowd + group, map: open_map)
+    swarm.move_to({ x: 900, y: 360 })
+    crowd.each do |unit|
+      unit[:arrived] = true
+    end
+
+    # Only while they are moving: stopped ones can still get pushed along
+    furthest = 0
+    300.times do
+      swarm.tick
+      furthest = [furthest, *group.reject { |unit| unit[:arrived] }.map { |unit| unit[:x] }].max
+    end
+
+    assert.true! swarm.all_arrived?, 'the group still pushes'
+    # The crowd starts at 792
+    assert.true! furthest < 824, "the group got to #{furthest.round}"
+  end
+
   test 'the back of a big crowd stops soon after it cannot get closer' do
     swarm = Swarm.spawn(count: 250, center: { x: 300, y: 360 }, map: open_map)
 
