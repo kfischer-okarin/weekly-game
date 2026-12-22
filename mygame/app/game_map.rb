@@ -31,7 +31,9 @@ class GameMap
   # The VisibilityGraph for circles of that size. The first time it takes a
   # while on big maps.
   def graph_for(radius)
-    @graphs[radius] ||= VisibilityGraph.new(bounds: @bounds, walls: @walls, radius: radius, view_distance: @view_distance)
+    @graphs[radius] ||= VisibilityGraph.new(
+      bounds: @bounds, walls: @walls, radius: radius, view_distance: @view_distance
+    )
   end
 
   # Spots in a grid with that spacing where a circle has room, all of them or

@@ -27,13 +27,13 @@ describe CityGenerator do
   test 'leaves room between buildings and keeps them off the roads' do
     [1, 2, 3].each do |seed|
       city = city_with(seed)
-      with_half_alley = city[:buildings].map do |building|
-        { x: building[:x] - 18, y: building[:y] - 18, w: building[:w] + 36, h: building[:h] + 36 }
-      end
+      buildings = city[:buildings]
+      with_half_alley = buildings.map { |b| { x: b[:x] - 18, y: b[:y] - 18, w: b[:w] + 36, h: b[:h] + 36 } }
+      on_roads = buildings.select { |b| city[:roads].any? { |road| Geometry.intersect_rect?(b, road, 0) } }
 
       assert.empty! overlapping(with_half_alley)
-      assert.empty!(city[:buildings].select { |building| city[:roads].any? { |road| Geometry.intersect_rect?(building, road, 0) } })
-      assert.true! city[:buildings].map { |building| [building[:w], building[:h]].max }.max <= CityGenerator::MAX_BUILDING_SIZE
+      assert.empty! on_roads
+      assert.true! buildings.map { |b| [b[:w], b[:h]].max }.max <= CityGenerator::MAX_BUILDING_SIZE
     end
   end
 end

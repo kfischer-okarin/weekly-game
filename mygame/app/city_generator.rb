@@ -35,7 +35,9 @@ class CityGenerator
     @blocks = []
     @buildings = []
     cut_into_blocks(shrink(@bounds, SMALL_ROAD_WIDTH))
-    @blocks.each { |block| build_on(shrink(block, SIDEWALK_WIDTH)) }
+    @blocks.each do |block|
+      build_on(shrink(block, SIDEWALK_WIDTH))
+    end
     { bounds: @bounds, roads: @roads, blocks: @blocks, buildings: @buildings }
   end
 

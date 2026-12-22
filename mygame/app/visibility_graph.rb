@@ -158,8 +158,8 @@ class VisibilityGraph
 
   # Whether a way in that direction could turn around the corner's wall there,
   # which means the line passes by the wall instead of leading away from it
-  def turning_point?(corner, dx, dy)
-    dx * corner[:away_x] * dy * corner[:away_y] <= 0
+  def turning_point?(corner, way_x, way_y)
+    way_x * corner[:away_x] * way_y * corner[:away_y] <= 0
   end
 
   # Whether the line goes through the inside of the area
@@ -252,22 +252,14 @@ class VisibilityGraph
     # Which of the points has the shortest way to the target, given how far each
     # is away
     def closest_to_target(distances)
-      best = nil
-      best_length = nil
-      distances.each do |index, distance|
-        waypoint = @waypoints[index]
-        next unless waypoint
-
-        length = distance + waypoint[:distance]
-        best, best_length = index, length if best.nil? || length < best_length
-      end
+      length_by = ->(index) { distances[index] + @waypoints[index][:distance] }
+      best = distances.keys.select { |index| @waypoints[index] }.min_by(&length_by)
       # All points not reached yet are at least as far as the closest open one
-      while @frontier.first && (best.nil? || @frontier.first[0] < best_length)
+      while @frontier.first && (best.nil? || @frontier.first[0] < length_by.call(best))
         index = reach_next_point
         next unless index && distances[index]
 
-        length = distances[index] + @waypoints[index][:distance]
-        best, best_length = index, length if best.nil? || length < best_length
+        best = index if best.nil? || length_by.call(index) < length_by.call(best)
       end
       best
     end

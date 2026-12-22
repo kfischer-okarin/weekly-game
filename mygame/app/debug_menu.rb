@@ -22,8 +22,8 @@ class DebugMenu
     end
   end
 
-  def on?(id)
-    @toggles.any? { |toggle| toggle[:id] == id && toggle[:on] }
+  def on?(toggle_id)
+    @toggles.any? { |toggle| toggle[:id] == toggle_id && toggle[:on] }
   end
 
   # What to draw, with the top left corner of the menu at x, y
@@ -32,15 +32,16 @@ class DebugMenu
 
     height = ((@toggles.size + 1) * LINE_HEIGHT) + 20
     background = { x: x, y: y - height, w: WIDTH, h: height, path: :solid, r: 0, g: 0, b: 0, a: 200 }
-    lines = [line('Debug menu (0 closes it)', x, y, 0, 160)] +
-            @toggles.each_with_index.map do |toggle, index|
-              text = "#{index + 1}  [#{toggle[:on] ? 'x' : ' '}]  #{toggle[:label]}"
-              line(text, x, y, index + 1, toggle[:on] ? 255 : 190)
-            end
-    [background, *lines]
+    toggle_lines = @toggles.each_with_index.map { |toggle, index| toggle_line(toggle, x, y, index + 1) }
+    [background, line('Debug menu (0 closes it)', x, y, 0, 160), *toggle_lines]
   end
 
   private
+
+  def toggle_line(toggle, x, y, number)
+    text = "#{number}  [#{toggle[:on] ? 'x' : ' '}]  #{toggle[:label]}"
+    line(text, x, y, number, toggle[:on] ? 255 : 190)
+  end
 
   def line(text, x, y, index, brightness)
     {

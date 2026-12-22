@@ -7,19 +7,15 @@ describe DebugMenu do
   end
 
   define_helper :press do |key|
-    key_down = a_mock do
-      %i[zero one two].each do |name|
-        responding_to(name) { always_returning name == key }
-      end
-    end
-    menu.tick(a_mock { responding_to(:key_down) { always_returning key_down } })
+    menu.tick({ key_down: { zero: key == :zero, one: key == :one, two: key == :two } })
   end
 
   test 'opens and closes with 0' do
     assert.empty! menu.primitives(0, 720)
 
     press(:zero)
-    assert.true! menu.primitives(0, 720).any? { |primitive| primitive[:text].to_s.include?('Paths') }
+    texts = menu.primitives(0, 720).map { |primitive| primitive[:text].to_s }
+    assert.true!(texts.any? { |text| text.include?('Paths') })
 
     press(:zero)
     assert.empty! menu.primitives(0, 720)

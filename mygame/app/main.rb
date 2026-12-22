@@ -59,11 +59,12 @@ end
 # From each moving unit to its next waypoint, and on from there to the target
 def way_lines
   moving = $swarm.units.reject { |unit| unit[:arrived] }
+  # There is only one waypoint per place
   waypoints = {}
   moving.each do |unit|
     waypoint = unit[:waypoint]
-    while waypoint && !waypoints[waypoint.object_id]
-      waypoints[waypoint.object_id] = waypoint
+    while waypoint && !waypoints[[waypoint[:x], waypoint[:y]]]
+      waypoints[[waypoint[:x], waypoint[:y]]] = waypoint
       waypoint = waypoint[:next]
     end
   end
