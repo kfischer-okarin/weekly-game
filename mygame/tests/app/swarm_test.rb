@@ -18,13 +18,46 @@ describe Swarm do
 
   test 'spawns units with their personal space, so they stay where they are' do
     swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, map: open_map)
-    spawned = swarm.units.map(&:dup)
+    spawned = swarm.units.map { |unit| unit.slice(:x, :y) }
 
     30.times do
       swarm.tick
     end
 
-    assert.equal! swarm.units, spawned
+    assert.equal! swarm.units.map { |unit| unit.slice(:x, :y) }, spawned
+  end
+
+  test 'units rest once the swarm has settled, and wake up for a new target' do
+    swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, map: open_map)
+    swarm.move_to({ x: 600, y: 400 })
+    900.times do
+      swarm.tick
+    end
+    assert.true! swarm.units.all? { |unit| unit[:resting] }, 'not all units rest'
+
+    swarm.move_to({ x: 300, y: 300 })
+    600.times do
+      swarm.tick
+    end
+
+    assert.true! swarm.all_arrived?, 'not all units arrived'
+    assert.empty!(swarm.units.reject { |unit| Geometry.distance(unit, { x: 300, y: 300 }) < 180 })
+  end
+
+  test 'a unit coming close wakes resting ones, so they still make room' do
+    units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 200, y: 100)]
+    swarm = Swarm.new(units: units, map: open_map)
+    60.times do
+      swarm.tick
+    end
+    assert.true! units[0][:resting]
+
+    units[1].merge!(x: 118, resting: false)
+    30.times do
+      swarm.tick
+    end
+
+    assert.true! units[0][:x] < 99, "the resting unit is still at #{units[0][:x]}"
   end
 
   test 'pushes overlapping units apart' do

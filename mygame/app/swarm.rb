@@ -85,6 +85,9 @@ class Swarm
   # A stopped unit stays put until a neighbor takes more than this much of its
   # personal space, so small shifts do not ripple through a settled clump
   REST_SLACK = 2
+  # A stopped unit rests after it moved less than this for that many ticks
+  REST_TOLERANCE = 0.5
+  REST_DELAY = 30
   # After this many tries in a row, spawning places a unit without personal space
   MAX_SPAWN_MISSES = 200
 
@@ -134,7 +137,7 @@ class Swarm
   def self.build_unit(x:, y:)
     {
       x: x, y: y, w: UNIT_SIZE, h: UNIT_SIZE, anchor_x: 0.5, anchor_y: 0.5,
-      vx: 0.0, vy: 0.0, arrived: true, giving_way: 0
+      vx: 0.0, vy: 0.0, arrived: true, resting: false, giving_way: 0
     }
   end
 
@@ -147,7 +150,7 @@ class Swarm
     @units.each do |unit|
       unit[:waypoint] = nil
       update_waypoint(unit)
-      unit.merge!(arrived: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit))
+      unit.merge!(arrived: false, resting: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit))
     end
     @jam_avoider = JamAvoider.new(
       units: @units, graph: @map.graph_for(UNIT_RADIUS), target: @target, index: @index,
@@ -161,30 +164,19 @@ class Swarm
   end
 
   def tick
-    starts = @units.map { |unit| [unit[:x], unit[:y]] }
-    # Each of these for all units before the next one, so that every unit
-    # reacts to the same situation, whatever its place in the list
-    update_giving_way
-    steer_units
-    move_units
-    MAX_COLLISION_PASSES.times do
-      overlapping = @index.touching_pairs.select { |a, b| overlap?(a, b) }
-      break if overlapping.empty?
-
-      overlapping.each do |a, b|
-        separate(a, b)
-      end
-    end
-    keep_actual_velocities(starts)
-    @index.update
     @ticks += 1
     prepare_for_new_target
+    measure_more_space(SPOTS_AT_ONCE) if @target
+    # Resting units cost nothing, so a crowd that stands still is free
+    awake = @units.reject { |unit| unit[:resting] }
+    return if awake.empty?
+
+    move_all(awake)
     return unless @target
 
-    measure_more_space(SPOTS_AT_ONCE)
     @jam_avoider.tick { |unit, waypoint| take_other_way(unit, waypoint) } if avoids_jams
-    update_waypoints
-    update_arrivals
+    update_waypoints(awake)
+    update_arrivals(awake)
   end
 
   def all_arrived?
@@ -207,9 +199,45 @@ class Swarm
     unit.merge!(giving_way: 0, waiting: 0, closest: distance_to_target(unit))
   end
 
+  def move_all(units)
+    starts = units.map { |unit| [unit[:x], unit[:y]] }
+    # Each of these for all units before the next one, so that every unit
+    # reacts to the same situation, whatever its place in the list
+    update_giving_way(units)
+    steer_units(units)
+    move_units(units)
+    push_overlapping_apart
+    keep_actual_velocities(units, starts)
+    @index.update
+    units.each { |unit| update_rest(unit) }
+  end
+
+  # Stopped units that stay in the same place for a while go to rest. When a
+  # unit does move, it wakes the ones around it, because they may have to react.
+  # Settled crowds never stop moving by tiny amounts, which do not count.
+  def update_rest(unit)
+    if unit[:rest_spot] && distance_between(unit, unit[:rest_spot]) < REST_TOLERANCE
+      unit[:still_ticks] += 1
+      return unless unit[:arrived] && unit[:still_ticks] >= REST_DELAY
+
+      unit.merge!(resting: true, vx: 0.0, vy: 0.0)
+    else
+      unit[:rest_spot] = { x: unit[:x], y: unit[:y] }
+      unit[:still_ticks] = 0
+      @index.neighbors_of(unit).each { |other| wake(other) }
+    end
+  end
+
+  def wake(unit)
+    return unless unit[:resting]
+
+    unit[:resting] = false
+    unit[:still_ticks] = 0
+  end
+
   # Turns each unit's velocity toward the one it wants, by at most ACCELERATION
-  def steer_units
-    @units.each do |unit|
+  def steer_units(units)
+    units.each do |unit|
       wanted_x, wanted_y = wanted_velocity(unit)
       change_x, change_y = limit_length(wanted_x - unit[:vx], wanted_y - unit[:vy], ACCELERATION)
       unit[:vx] += change_x
@@ -230,8 +258,8 @@ class Swarm
   # When units are stuck against each other, the one closer to the target goes
   # first and the other one steps back for a moment. Otherwise units side by
   # side in front of a gap wedge each other in for good.
-  def update_giving_way
-    @units.each do |unit|
+  def update_giving_way(units)
+    units.each do |unit|
       if unit[:giving_way].positive?
         unit[:giving_way] -= 1
       elsif !unit[:arrived] && blocked?(unit) && stuck_behind_another?(unit)
@@ -325,13 +353,15 @@ class Swarm
 
   # Moves units one after another, each until it touches something. The ones
   # closest to the target go first and make room for the ones behind them.
-  def move_units
-    front_to_back = @target ? @units.sort_by { |unit| distance_to_target(unit) } : @units
+  def move_units(units)
+    front_to_back = @target ? units.sort_by { |unit| distance_to_target(unit) } : units
     front_to_back.each { |unit| advance(unit) }
   end
 
   def advance(unit)
     reach = speed_of(unit)
+    return if reach.zero?
+
     limits = limits_by_map(unit, reach)
     @index.neighbors_of(unit).each do |other|
       limit = limit_by_unit(unit, other)
@@ -383,8 +413,8 @@ class Swarm
 
   # A blocked unit loses its speed, which is also how it notices it is stuck.
   # Collisions never add speed: units pushed apart would fly off otherwise.
-  def keep_actual_velocities(starts)
-    @units.zip(starts).each do |unit, (start_x, start_y)|
+  def keep_actual_velocities(units, starts)
+    units.zip(starts).each do |unit, (start_x, start_y)|
       steered_speed = speed_of(unit)
       unit[:vx], unit[:vy] = limit_length(unit[:x] - start_x, unit[:y] - start_y, steered_speed)
     end
@@ -394,7 +424,21 @@ class Swarm
     Math.sqrt((unit[:vx] * unit[:vx]) + (unit[:vy] * unit[:vy]))
   end
 
-  # Pushes overlapping units apart. Moves both by half of what is missing; when a wall stops one of them,
+  # Only needed for units that start out overlapping
+  def push_overlapping_apart
+    MAX_COLLISION_PASSES.times do
+      overlapping = @index.touching_pairs.select { |a, b| overlap?(a, b) }
+      return if overlapping.empty?
+
+      overlapping.each do |a, b|
+        separate(a, b)
+        wake(a)
+        wake(b)
+      end
+    end
+  end
+
+  # Moves both units by half of what is missing; when a wall stops one of them,
   # the other moves further
   def separate(a, b)
     away_x, away_y, distance = direction_between(a, b)
@@ -428,11 +472,11 @@ class Swarm
 
   # Looking for the way takes too long to do it for every unit in every tick, so
   # they take turns. Close to a corner it matters to turn in time, though.
-  def update_waypoints
-    @units.each_with_index do |unit, index|
+  def update_waypoints(units)
+    units.each do |unit|
       waypoint = unit[:waypoint]
       close_to_corner = waypoint[:distance].positive? && distance_between(unit, waypoint) < UNIT_SIZE
-      update_waypoint(unit) if close_to_corner || ((@ticks + index) % WAYPOINT_INTERVAL).zero?
+      update_waypoint(unit) if close_to_corner || ((@ticks + unit[:spatial_id]) % WAYPOINT_INTERVAL).zero?
     end
   end
 
@@ -444,8 +488,8 @@ class Swarm
     unit[:waypoint] = waypoint || @target.merge(distance: 0)
   end
 
-  def update_arrivals
-    @units.each do |unit|
+  def update_arrivals(units)
+    units.each do |unit|
       next if unit[:arrived]
 
       distance = distance_to_target(unit)
