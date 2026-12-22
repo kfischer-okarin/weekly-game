@@ -124,6 +124,33 @@ describe Swarm do
     assert.empty!(swarm.units.select { |unit| unit[:x] > 624 })
   end
 
+  test 'finds the way to a target behind several walls' do
+    walls = [
+      { x: 300, y: 0, w: 32, h: 600 }, { x: 600, y: 120, w: 32, h: 600 }, { x: 900, y: 0, w: 32, h: 600 }
+    ]
+    swarm = Swarm.spawn(count: 30, center: { x: 150, y: 150 }, map: GameMap.new(bounds: bounds, walls: walls))
+
+    swarm.move_to({ x: 1100, y: 150 })
+    1800.times do
+      swarm.tick
+    end
+
+    assert.true! swarm.all_arrived?, 'not all units arrived'
+    assert.empty!(swarm.units.select { |unit| unit[:x] < 932 })
+  end
+
+  test 'goes to the edge of a wall when the target is inside it' do
+    swarm = Swarm.spawn(count: 1, center: { x: 500, y: 100 }, map: gap_map)
+
+    swarm.move_to({ x: 630, y: 100 })
+    300.times do
+      swarm.tick
+    end
+
+    assert.equal! swarm.target, { x: 616, y: 100 }
+    assert.true! swarm.all_arrived?, 'the unit did not arrive'
+  end
+
   test 'spawns a big swarm inside the bounds and outside of walls' do
     swarm = Swarm.spawn(count: 300, center: { x: 320, y: 360 }, map: gap_map)
 

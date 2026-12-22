@@ -3,7 +3,8 @@ require 'app/spatial_index'
 # A group of round units that move toward a shared target without overlapping.
 #
 # Units are hashes with their center in x/y. Each tick every unit works out
-# the velocity it wants, toward the target plus away from neighbors that are
+# the velocity it wants, toward the next waypoint on its way to the target (the
+# map knows the ways around its walls) plus away from neighbors that are
 # closer than their personal space, and turns its velocity toward it. Then the
 # units move one after another, each until it touches something, so they never
 # run into each other; only units that already start out overlapping get pushed
@@ -40,10 +41,15 @@ class Swarm
   MAX_SLIDES = 4
   # Leftovers of redirecting a movement that are too small to matter
   ROUNDING_ERROR = 1e-6
-  # How far from the target a unit may stop, relative to the clump's expected radius
+  # How far from the target a unit may stop, relative to how far the swarm would
+  # reach with all its personal space. Less, because stopped units stand closer
+  # together, and a clump that spreads too far plugs the gap units come from.
   SETTLE_RADIUS_FACTOR = 0.8
-  # Below this speed a unit next to a stopped one counts as blocked by it and
-  # stops too, wherever it is, e.g. at the end of a clump stretched out in a narrow space
+  # Side length of the squares that the space around the target is measured in
+  SPOT_SIZE = 40
+  # In how many ticks each unit looks for its way once
+  WAYPOINT_INTERVAL = 10
+  # Below this speed a moving unit counts as stuck
   BLOCKED_SPEED = 0.3
   # Up to this gap between their edges units count as touching when they are stuck
   TOUCHING_SLACK = 1
@@ -66,6 +72,7 @@ class Swarm
     @units = units
     @map = map
     @target = nil
+    @ticks = 0
     @units.each do |unit|
       unit.merge!(map.nearest_open_spot(unit[:x], unit[:y], UNIT_RADIUS))
     end
@@ -105,18 +112,24 @@ class Swarm
     }
   end
 
+  # Leads the swarm to the target, or as close as units can get to it when it
+  # is in a wall
   def move_to(target)
-    @target = target
-    @units.each { |unit| unit.merge!(arrived: false, giving_way: 0) }
+    @target = @map.nearest_open_spot(target[:x], target[:y], UNIT_RADIUS)
+    @routes = @map.routes_to(@target, UNIT_RADIUS)
+    @settle_radius = settle_radius
+    @units.each do |unit|
+      unit.merge!(arrived: false, giving_way: 0)
+      update_waypoint(unit)
+    end
   end
 
   def tick
     starts = @units.map { |unit| [unit[:x], unit[:y]] }
-    # All before any moves, so every unit steers by where the others were
-    @units.each do |unit|
-      update_giving_way(unit)
-      steer(unit)
-    end
+    # Each of these for all units before the next one, so that every unit
+    # reacts to the same situation, whatever its place in the list
+    update_giving_way
+    steer_units
     move_units
     MAX_COLLISION_PASSES.times do
       overlapping = @index.touching_pairs.select { |a, b| overlap?(a, b) }
@@ -128,6 +141,9 @@ class Swarm
     end
     keep_actual_velocities(starts)
     @index.update
+    return unless @target
+
+    update_waypoints
     update_arrivals
   end
 
@@ -145,12 +161,14 @@ class Swarm
 
   private
 
-  # Turns the unit's velocity toward the one it wants, by at most ACCELERATION
-  def steer(unit)
-    wanted_x, wanted_y = wanted_velocity(unit)
-    change_x, change_y = limit_length(wanted_x - unit[:vx], wanted_y - unit[:vy], ACCELERATION)
-    unit[:vx] += change_x
-    unit[:vy] += change_y
+  # Turns each unit's velocity toward the one it wants, by at most ACCELERATION
+  def steer_units
+    @units.each do |unit|
+      wanted_x, wanted_y = wanted_velocity(unit)
+      change_x, change_y = limit_length(wanted_x - unit[:vx], wanted_y - unit[:vy], ACCELERATION)
+      unit[:vx] += change_x
+      unit[:vy] += change_y
+    end
   end
 
   def wanted_velocity(unit)
@@ -166,12 +184,14 @@ class Swarm
   # When units are stuck against each other, the one closer to the target goes
   # first and the other one steps back for a moment. Otherwise units side by
   # side in front of a gap wedge each other in for good.
-  def update_giving_way(unit)
-    if unit[:giving_way].positive?
-      unit[:giving_way] -= 1
-    elsif !unit[:arrived] && blocked?(unit) && stuck_behind_another?(unit)
-      # Random, so that neighbors do not all press forward again at once
-      unit[:giving_way] = MIN_GIVE_WAY_TICKS + rand(MIN_GIVE_WAY_TICKS)
+  def update_giving_way
+    @units.each do |unit|
+      if unit[:giving_way].positive?
+        unit[:giving_way] -= 1
+      elsif !unit[:arrived] && blocked?(unit) && stuck_behind_another?(unit)
+        # Random, so that neighbors do not all press forward again at once
+        unit[:giving_way] = MIN_GIVE_WAY_TICKS + rand(MIN_GIVE_WAY_TICKS)
+      end
     end
   end
 
@@ -204,20 +224,21 @@ class Swarm
     distance = distance_to_target(unit)
     speed = if !unit[:arrived]
               MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0)
-            elsif distance > settle_radius && !way_blocked?(unit)
+            elsif distance > @settle_radius && !way_blocked?(unit)
               CREEP_SPEED
             else
               0.0
             end
     return [0.0, 0.0] if speed.zero? || distance.zero?
 
-    [(@target[:x] - unit[:x]) / distance * speed, (@target[:y] - unit[:y]) / distance * speed]
+    direction_x, direction_y = direction_between(unit, unit[:waypoint])
+    [direction_x * speed, direction_y * speed]
   end
 
-  # Whether a neighbor on the target's side leaves no room to get closer
+  # Whether a neighbor in the direction the unit has to go leaves no room there
   def way_blocked?(unit)
-    target_x = @target[:x] - unit[:x]
-    target_y = @target[:y] - unit[:y]
+    target_x = unit[:waypoint][:x] - unit[:x]
+    target_y = unit[:waypoint][:y] - unit[:y]
     @index.neighbors_of(unit).any? do |other|
       distance_between(unit, other) < PREFERRED_DISTANCE &&
         (((other[:x] - unit[:x]) * target_x) + ((other[:y] - unit[:y]) * target_y)).positive?
@@ -344,21 +365,44 @@ class Swarm
     distance_between(a, b) < UNIT_SIZE - OVERLAP_TOLERANCE
   end
 
-  def update_arrivals
-    return unless @target
+  # Looking for the way takes too long to do it for every unit in every tick, so
+  # they take turns. Close to a corner it matters to turn in time, though.
+  def update_waypoints
+    @ticks += 1
+    @units.each_with_index do |unit, index|
+      waypoint = unit[:waypoint]
+      close_to_corner = waypoint[:distance].positive? && distance_between(unit, waypoint) < UNIT_SIZE
+      update_waypoint(unit) if close_to_corner || ((@ticks + index) % WAYPOINT_INTERVAL).zero?
+    end
+  end
 
+  # Without a way to the target the unit goes straight toward it as far as it can
+  def update_waypoint(unit)
+    waypoint = @routes.next_waypoint(unit)
+    unit[:unreachable] = waypoint.nil?
+    unit[:waypoint] = waypoint || @target.merge(distance: 0)
+  end
+
+  def update_arrivals
     @units.each do |unit|
       next if unit[:arrived]
 
       distance = distance_to_target(unit)
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
-                       ((distance < settle_radius || blocked?(unit)) && near_arrived_unit?(unit))
+                       (distance < @settle_radius && near_arrived_unit?(unit)) ||
+                       (unit[:unreachable] && blocked?(unit))
     end
   end
 
-  # How far from the target units may stop next to a stopped unit
+  # How far from the target units may stop next to a stopped unit: as far as
+  # the swarm reaches when it fills the open space around the target. The way
+  # there counts, so the other side of a wall is further away than it looks.
   def settle_radius
-    PREFERRED_DISTANCE * Math.sqrt(@units.size) * SETTLE_RADIUS_FACTOR
+    spots = @map.open_spots(SPOT_SIZE, UNIT_RADIUS).map { |spot| spot.merge(waypoint: @routes.next_waypoint(spot)) }
+    distances = spots.select { |spot| spot[:waypoint] }.map { |spot| distance_to_target(spot) }
+    needed_spots = @units.size * (PREFERRED_DISTANCE**2) / (SPOT_SIZE**2)
+    furthest = distances.sort[needed_spots.ceil] || distances.max || 0
+    furthest * SETTLE_RADIUS_FACTOR
   end
 
   def blocked?(unit)
@@ -371,8 +415,9 @@ class Swarm
     end
   end
 
+  # The length of the way there, around walls
   def distance_to_target(unit)
-    distance_between(unit, @target)
+    distance_between(unit, unit[:waypoint]) + unit[:waypoint][:distance]
   end
 
   def distance_between(start, goal)

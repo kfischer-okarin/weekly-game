@@ -1,5 +1,8 @@
+require 'app/visibility_graph'
+
 # The area things move in: its outer bounds and the walls inside it, all rects
-# ({ x:, y:, w:, h: }). Everything that moves in it is a circle.
+# ({ x:, y:, w:, h: }). Everything that moves in it is a circle. Works out the
+# ways around the walls by itself.
 class GameMap
   # Getting out of one wall can lead into another one
   MAX_PUSHES = 10
@@ -9,6 +12,27 @@ class GameMap
   def initialize(bounds:, walls: [])
     @bounds = bounds
     @walls = walls
+    @graphs = {}
+  end
+
+  # The shortest ways to the target for circles of that size, see
+  # VisibilityGraph::Routes
+  def routes_to(target, radius)
+    @graphs[radius] ||= VisibilityGraph.new(bounds: @bounds, walls: @walls, radius: radius)
+    @graphs[radius].routes_to(target)
+  end
+
+  # Spots in a grid with that spacing where a circle has room
+  def open_spots(spacing, radius)
+    columns = (@bounds[:w] / spacing).ceil
+    rows = (@bounds[:h] / spacing).ceil
+    # Centered in the bounds, so that even narrow ones have spots
+    left = @bounds[:x] + ((@bounds[:w] - ((columns - 1) * spacing)) / 2)
+    bottom = @bounds[:y] + ((@bounds[:h] - ((rows - 1) * spacing)) / 2)
+    spots = Array.new(columns * rows) do |index|
+      { x: left + ((index % columns) * spacing), y: bottom + (index.idiv(columns) * spacing) }
+    end
+    spots.select { |spot| room_for?(spot[:x], spot[:y], radius) }
   end
 
   # Whether a circle there is inside the bounds and touches no wall

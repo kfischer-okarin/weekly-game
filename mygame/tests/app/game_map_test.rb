@@ -23,6 +23,22 @@ describe GameMap do
     assert.equal! map.nearest_open_spot(50, 50, 8), { x: 50, y: 50 }
   end
 
+  test 'finds open spots all over the map except in walls' do
+    spots = map.open_spots(100, 8)
+
+    assert.equal! spots, [
+      { x: 50, y: 50 }, { x: 250, y: 50 }, { x: 350, y: 50 },
+      { x: 50, y: 150 }, { x: 250, y: 150 }, { x: 350, y: 150 },
+      { x: 50, y: 250 }, { x: 150, y: 250 }, { x: 250, y: 250 }, { x: 350, y: 250 }
+    ]
+  end
+
+  test 'finds open spots in a map narrower than their spacing' do
+    corridor = GameMap.new(bounds: { x: 0, y: 0, w: 100, h: 20 })
+
+    assert.equal! corridor.open_spots(40, 8), [{ x: 10, y: 10 }, { x: 50, y: 10 }, { x: 90, y: 10 }]
+  end
+
   test 'limits movement toward a wall by the room that is left' do
     assert.equal! map.limits_at(90, 50, 8, 5), [[-1, 0, 2]]
   end
