@@ -2,7 +2,7 @@ require 'app/game_map'
 require 'app/swarm'
 
 SCREEN = { x: 0, y: 0, w: 1280, h: 720 }.freeze
-SWARM_SIZE = 40
+SWARM_SIZE = 400
 # A wall down the middle with a gap two units wide, too narrow for their personal space
 WALL_GAP = { y: 340, h: 40 }.freeze
 WALLS = [
