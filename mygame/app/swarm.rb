@@ -50,6 +50,9 @@ class Swarm
   # may still move up.
   PATIENCE = 15
   OUTER_PATIENCE = 60
+  # With this many stopped units around it, a unit is inside the crowd and stops.
+  # At the edge of the crowd there are up to three.
+  SURROUNDING_UNITS = 4
   # A unit that gets no closer slows down over this many ticks, to this share of
   # its speed
   CALM_DOWN_TICKS = 40
@@ -409,8 +412,15 @@ class Swarm
       patience = distance < @settle_radius ? PATIENCE : OUTER_PATIENCE
       unit[:arrived] = distance < UNIT_SIZE / 2 ||
                        (unit[:waiting] > patience && near_arrived_unit?(unit)) ||
+                       inside_stopped_crowd?(unit) ||
                        (unit[:unreachable] && blocked?(unit))
     end
+  end
+
+  # Stopped units step aside when they get crowded, so without this a unit could
+  # push its way through all of them, getting closer all the time
+  def inside_stopped_crowd?(unit)
+    @index.neighbors_of(unit).count { |other| other[:arrived] } >= SURROUNDING_UNITS
   end
 
   # Counts for how many ticks the unit has not gotten closer to the target.

@@ -192,6 +192,27 @@ describe Swarm do
     assert.true! average < 57, "the first units stopped up to #{average.round}px from the target"
   end
 
+  test 'moving units do not push their way through the stopped crowd' do
+    swarm = Swarm.spawn(count: 100, center: { x: 300, y: 360 }, map: open_map)
+    swarm.move_to({ x: 900, y: 360 })
+    # How far each unit got while surrounded by stopped ones
+    pushed = Array.new(100, 0.0)
+
+    600.times do
+      before = swarm.units.map(&:dup)
+      swarm.tick
+      stopped = swarm.units.select { |unit| unit[:arrived] }
+      swarm.units.each_with_index do |unit, index|
+        next if unit[:arrived] || stopped.count { |other| Geometry.distance(unit, other) < 26 } < 4
+
+        pushed[index] += Geometry.distance(unit, before[index])
+      end
+      break if swarm.all_arrived?
+    end
+
+    assert.true! pushed.max < 30, "a unit pushed through the crowd for #{pushed.max.round}px"
+  end
+
   test 'the back of a big crowd stops soon after it cannot get closer' do
     swarm = Swarm.spawn(count: 250, center: { x: 300, y: 360 }, map: open_map)
 
