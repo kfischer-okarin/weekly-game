@@ -38,6 +38,16 @@ class SpatialIndex
     end
   end
 
+  # The items in the rect around a line with that much space on each side, so
+  # some of them can be far from the line itself
+  def around_line(start, goal, space)
+    area = {
+      x: [start[:x], goal[:x]].min - space, y: [start[:y], goal[:y]].min - space,
+      w: (goal[:x] - start[:x]).abs + (space * 2), h: (goal[:y] - start[:y]).abs + (space * 2)
+    }
+    Geometry.find_all_intersect_rect(area, @items)
+  end
+
   # Every pair of items whose rects touch or overlap, once
   def touching_pairs
     pairs = []

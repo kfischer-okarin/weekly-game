@@ -40,9 +40,10 @@ class VisibilityGraph
   end
 
   # The Routes for everyone who wants to get to the target. delays tells for
-  # indexes of points how much longer the ways past them count, e.g. for jams.
-  def routes_to(target, delays: {})
-    Routes.new(self, target, delays)
+  # indexes of points how much longer the ways past them count, e.g. for jams,
+  # and last_delays the same for going straight from there to the target.
+  def routes_to(target, delays: {}, last_delays: {})
+    Routes.new(self, target, delays, last_delays)
   end
 
   # Indexes of the points up to that far away on both axes, the point itself
@@ -203,7 +204,7 @@ class VisibilityGraph
   # Works its way outward from the target only as far as someone asks for, with
   # Dijkstra's algorithm.
   class Routes
-    def initialize(graph, target, delays)
+    def initialize(graph, target, delays, last_delays)
       @graph = graph
       @delays = delays
       @direct = { x: target[:x], y: target[:y], distance: 0, cost: 0 }
@@ -212,7 +213,7 @@ class VisibilityGraph
       # [cost, index, next waypoint, distance] of the points to go on with
       @frontier = MinHeap.new
       graph.points_in_view(@direct).each do |index|
-        add_to_frontier(index, Geometry.distance(graph.points[index], @direct), @direct)
+        add_to_frontier(index, Geometry.distance(graph.points[index], @direct), @direct, last_delays[index] || 0)
       end
     end
 
@@ -315,8 +316,8 @@ class VisibilityGraph
       index
     end
 
-    def add_to_frontier(index, length, next_waypoint)
-      cost = next_waypoint[:cost] + length + (@delays[index] || 0)
+    def add_to_frontier(index, length, next_waypoint, delay = 0)
+      cost = next_waypoint[:cost] + length + delay + (@delays[index] || 0)
       @frontier.push([cost, index, next_waypoint, next_waypoint[:distance] + length])
     end
   end

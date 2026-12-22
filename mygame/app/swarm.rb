@@ -160,7 +160,7 @@ class Swarm
     end
     @jam_avoider = JamAvoider.new(
       units: @units, graph: @map.graph_for(UNIT_RADIUS), target: @target, index: @index,
-      ignored_distance: PREFERRED_DISTANCE * Math.sqrt(@units.size)
+      ignored_distance: PREFERRED_DISTANCE * Math.sqrt(@units.size) / 2
     )
   end
 

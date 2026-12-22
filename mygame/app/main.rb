@@ -82,10 +82,10 @@ def line_between(start, goal, color)
   }
 end
 
-# Bigger the more units are held up there
+# Bigger the more units stand there
 def jam_markers
   $swarm.jams.map do |jam|
-    size = 16 + jam[:units]
+    size = [12 + (jam[:units] / 3), 40].min
     {
       x: $camera.screen_x(jam[:x]), y: $camera.screen_y(jam[:y]), w: size, h: size, anchor_x: 0.5, anchor_y: 0.5,
       path: :circle, r: 240, g: 50, b: 40, a: 110
