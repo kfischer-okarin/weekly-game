@@ -13,13 +13,13 @@ describe SpatialIndex do
   test 'finds the same neighbors and touching pairs as comparing all pairs' do
     items = Array.new(200) { square(rand * 400, rand * 400) }
     index = SpatialIndex.new(items, reach: 26)
-    distance = ->(a, b) { [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }
 
     items.each do |item|
-      expected = items.select { |other| !other.equal?(item) && distance.call(item, other) <= 26 }
+      expected = items.select { |other| !other.equal?(item) && Geometry.distance(item, other) <= 26 }
       assert.equal! ids(index.neighbors_of(item)), ids(expected)
     end
-    expected_pairs = items.combination(2).select { |a, b| distance.call(a, b) <= 16 }
+    box_distance = ->(a, b) { [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }
+    expected_pairs = items.combination(2).select { |a, b| box_distance.call(a, b) <= 16 }
     assert.equal! index.touching_pairs.map { |pair| ids(pair) }.sort, expected_pairs.map { |pair| ids(pair) }.sort
   end
 
@@ -32,15 +32,5 @@ describe SpatialIndex do
     index.update
 
     assert.equal! ids(index.neighbors_of(items[0])), [1]
-  end
-
-  test 'finds the items touching a big rect' do
-    items = Array.new(200) { square(rand * 400, rand * 400) }
-    index = SpatialIndex.new(items, reach: 26)
-
-    found = index.touching({ x: 184, y: 0, w: 32, h: 340 })
-
-    expected = items.select { |item| (item[:x] - 200).abs <= 24 && item[:y] <= 348 }
-    assert.equal! ids(found), ids(expected)
   end
 end

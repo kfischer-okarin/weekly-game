@@ -1,19 +1,23 @@
 require 'tests/test_helper'
+require 'app/game_map'
 require 'app/swarm'
 
 describe Swarm do
   let(:bounds) { { x: 0, y: 0, w: 1280, h: 720 } }
+  let(:open_map) { GameMap.new(bounds: bounds) }
+  let(:gap_map) do
+    GameMap.new(bounds: bounds, walls: [{ x: 624, y: 0, w: 32, h: 340 }, { x: 624, y: 380, w: 32, h: 340 }])
+  end
 
-  # Center distance of the closest pair, measured like the square collision boxes
   define_helper :closest_distance do |swarm|
-    swarm.units.combination(2).map { |a, b| [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }.min
+    swarm.units.combination(2).map { |a, b| Geometry.distance(a, b) }.min
   end
 
   # Stopped units rest without their full personal space, but keep most of it
   let(:resting_distance) { Swarm::UNIT_SIZE + (Swarm::PERSONAL_SPACE / 2) }
 
   test 'spawns units with their personal space, so they stay where they are' do
-    swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, bounds: bounds)
+    swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, map: open_map)
     spawned = swarm.units.map(&:dup)
 
     30.times do
@@ -25,7 +29,16 @@ describe Swarm do
 
   test 'pushes overlapping units apart' do
     units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 104, y: 102)]
-    swarm = Swarm.new(units: units, bounds: bounds)
+    swarm = Swarm.new(units: units, map: open_map)
+
+    swarm.tick
+
+    assert.empty! swarm.overlapping_pairs
+  end
+
+  test 'pushes units in the same spot apart' do
+    units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 100, y: 100)]
+    swarm = Swarm.new(units: units, map: open_map)
 
     swarm.tick
 
@@ -34,7 +47,7 @@ describe Swarm do
 
   test 'does not turn being pushed apart into speed' do
     units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 101, y: 100)]
-    swarm = Swarm.new(units: units, bounds: bounds)
+    swarm = Swarm.new(units: units, map: open_map)
 
     swarm.tick
 
@@ -43,7 +56,7 @@ describe Swarm do
   end
 
   test 'keeps units inside the bounds' do
-    swarm = Swarm.new(units: [Swarm.build_unit(x: -50, y: 900)], bounds: bounds)
+    swarm = Swarm.new(units: [Swarm.build_unit(x: -50, y: 900)], map: open_map)
 
     swarm.tick
 
@@ -52,7 +65,7 @@ describe Swarm do
 
   test 'spreads units apart to their personal space when there is room' do
     units = [Swarm.build_unit(x: 100, y: 100), Swarm.build_unit(x: 116, y: 100)]
-    swarm = Swarm.new(units: units, bounds: bounds)
+    swarm = Swarm.new(units: units, map: open_map)
 
     30.times do
       swarm.tick
@@ -62,9 +75,9 @@ describe Swarm do
   end
 
   test 'gives up personal space but never overlaps in a corridor too narrow for it' do
-    corridor = { x: 0, y: 300, w: 1280, h: (Swarm::UNIT_SIZE * 2) + 4 }
+    corridor = GameMap.new(bounds: { x: 0, y: 300, w: 1280, h: (Swarm::UNIT_SIZE * 2) + 4 })
     units = Array.new(12) { |i| Swarm.build_unit(x: 20 + (i * 20), y: i.even? ? 308 : 328) }
-    swarm = Swarm.new(units: units, bounds: corridor)
+    swarm = Swarm.new(units: units, map: corridor)
 
     swarm.move_to({ x: 1000, y: 318 })
     overlap_ticks = 0
@@ -78,8 +91,8 @@ describe Swarm do
   end
 
   test 'pushes units out of walls' do
-    wall = { x: 100, y: 0, w: 32, h: 720 }
-    swarm = Swarm.new(units: [Swarm.build_unit(x: 104, y: 300)], bounds: bounds, walls: [wall])
+    map = GameMap.new(bounds: bounds, walls: [{ x: 100, y: 0, w: 32, h: 720 }])
+    swarm = Swarm.new(units: [Swarm.build_unit(x: 104, y: 300)], map: map)
 
     swarm.tick
 
@@ -87,8 +100,7 @@ describe Swarm do
   end
 
   test 'squeezes through a gap too narrow for personal space without overlapping' do
-    walls = [{ x: 624, y: 0, w: 32, h: 340 }, { x: 624, y: 380, w: 32, h: 340 }]
-    swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, bounds: bounds, walls: walls)
+    swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, map: gap_map)
     60.times do
       swarm.tick
     end
@@ -113,9 +125,7 @@ describe Swarm do
   end
 
   test 'spawns a big swarm inside the bounds and outside of walls' do
-    walls = [{ x: 624, y: 0, w: 32, h: 340 }, { x: 624, y: 380, w: 32, h: 340 }]
-
-    swarm = Swarm.spawn(count: 300, center: { x: 320, y: 360 }, bounds: bounds, walls: walls)
+    swarm = Swarm.spawn(count: 300, center: { x: 320, y: 360 }, map: gap_map)
 
     assert.equal! swarm.units.size, 300
     assert.empty! swarm.units_in_walls
@@ -123,9 +133,9 @@ describe Swarm do
   end
 
   test 'a crowd pressing against a wall never overlaps' do
-    walls = [{ x: 624, y: 0, w: 32, h: 720 }]
+    map = GameMap.new(bounds: bounds, walls: [{ x: 624, y: 0, w: 32, h: 720 }])
     units = Array.new(300) { |i| Swarm.build_unit(x: 200 + ((i % 15) * 24), y: 100 + (i.idiv(15) * 24)) }
-    swarm = Swarm.new(units: units, bounds: bounds, walls: walls)
+    swarm = Swarm.new(units: units, map: map)
 
     swarm.move_to({ x: 1200, y: 360 })
     20.times do
@@ -138,7 +148,7 @@ describe Swarm do
   end
 
   test 'a settled swarm comes to rest' do
-    swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, bounds: bounds)
+    swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, map: open_map)
     swarm.move_to({ x: 600, y: 400 })
     1000.times do
       swarm.tick
@@ -154,12 +164,12 @@ describe Swarm do
     end
 
     assert.true! swarm.all_arrived?, 'not all units arrived'
-    moved = swarm.units.zip(resting).map { |a, b| [(a[:x] - b[:x]).abs, (a[:y] - b[:y]).abs].max }.max
+    moved = swarm.units.zip(resting).map { |a, b| Geometry.distance(a, b) }.max
     assert.true! moved <= 0.01, "a unit moved #{moved}"
   end
 
   test 'a swarm settles around the target keeping its personal space' do
-    swarm = Swarm.spawn(count: 30, center: { x: 300, y: 300 }, bounds: bounds)
+    swarm = Swarm.spawn(count: 30, center: { x: 300, y: 300 }, map: open_map)
 
     swarm.move_to({ x: 900, y: 400 })
     1200.times do
@@ -168,7 +178,6 @@ describe Swarm do
 
     assert.true! swarm.all_arrived?, 'not all units arrived'
     assert.true! closest_distance(swarm) >= resting_distance, "closest distance #{closest_distance(swarm)}"
-    far_units = swarm.units.reject { |unit| (unit[:x] - 900).abs < 180 && (unit[:y] - 400).abs < 180 }
-    assert.empty! far_units
+    assert.empty!(swarm.units.reject { |unit| Geometry.distance(unit, { x: 900, y: 400 }) < 180 })
   end
 end

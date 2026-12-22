@@ -4,7 +4,7 @@
 # must stay the same, but items may move: neighbors_of answers for where they
 # were at the last update, everything else for where they are now.
 class SpatialIndex
-  # reach is the center distance on both axes up to which items are neighbors
+  # reach is the center distance up to which items are neighbors
   def initialize(items, reach:)
     @items = items
     @reach = reach
@@ -18,7 +18,9 @@ class SpatialIndex
     @neighbors = @items.map { [] }
     boxes = @items.map { |item| reach_box(item) }
     Geometry.each_intersect_rect(boxes, boxes) do |box, other|
-      @neighbors[box[:item][:spatial_id]] << other[:item]
+      item = box[:item]
+      other_item = other[:item]
+      @neighbors[item[:spatial_id]] << other_item if within_reach?(item, other_item)
     end
   end
 
@@ -26,7 +28,7 @@ class SpatialIndex
     @neighbors[item[:spatial_id]]
   end
 
-  # Every pair of items that touch or overlap, once
+  # Every pair of items whose rects touch or overlap, once
   def touching_pairs
     pairs = []
     Geometry.each_intersect_rect(@items, @items) do |a, b|
@@ -36,13 +38,11 @@ class SpatialIndex
     pairs
   end
 
-  # Items that touch or overlap the rect. Not each_intersect_rect: with rects
-  # much bigger than the items it reports some items twice.
-  def touching(rect)
-    Geometry.find_all_intersect_rect(rect, @items)
-  end
-
   private
+
+  def within_reach?(item, other)
+    ((item[:x] - other[:x])**2) + ((item[:y] - other[:y])**2) <= @reach**2
+  end
 
   def reach_box(item)
     { x: item[:x], y: item[:y], w: @reach, h: @reach, anchor_x: 0.5, anchor_y: 0.5, item: item }
