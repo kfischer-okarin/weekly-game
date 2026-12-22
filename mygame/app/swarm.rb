@@ -1,10 +1,13 @@
+require 'app/spatial_index'
+
 # A group of square units that move toward a shared target without overlapping.
 #
 # Units are hashes with their center in x/y. Each tick every unit works out
 # the velocity it wants, toward the target plus away from neighbors that are
-# closer than their personal space, and turns its velocity toward it. Then all
-# units move and get pushed apart wherever they overlap. Personal space gives
-# way when there is no room for it; overlaps never do. A unit stops when it
+# closer than their personal space, and turns its velocity toward it. Then the
+# units move one after another, each until it touches something, so they never
+# run into each other; only units that already start out overlapping get pushed
+# apart. Personal space gives way when there is no room for it. A unit stops when it
 # reaches the target or comes within personal space of a unit that already
 # stopped close enough to it, so the swarm settles into a clump instead of
 # jostling forever.
@@ -16,13 +19,14 @@ class Swarm
   # Gap between the edges of neighbors when they have room for it
   PERSONAL_SPACE = 8
   PREFERRED_DISTANCE = UNIT_SIZE + PERSONAL_SPACE
+  # Center distance up to which units react to each other at all
+  NEIGHBOR_REACH = PREFERRED_DISTANCE + 2
   # How fast a unit wants to move away from a neighbor it touches; it wants
   # less the more personal space is left, and nothing once all of it is.
-  # Also the most it wants in total, however many neighbors crowd it, so a
-  # packed crowd does not push itself into overlaps faster than collisions undo
+  # Also the most it wants in total, however many neighbors crowd it.
   SEPARATION_SPEED = 1.5
-  # Collision passes stop early once nothing overlaps; long chains of pressed
-  # units need many passes to pass a push along
+  # Only units that start out overlapping need collision passes. They stop once
+  # nothing overlaps; rows of units need many to pass a push along.
   MAX_COLLISION_PASSES = 40
   # Units touching edge to edge differ from UNIT_SIZE by float rounding
   OVERLAP_TOLERANCE = 0.01
@@ -42,6 +46,8 @@ class Swarm
   # A stopped unit stays put until a neighbor takes more than this much of its
   # personal space, so small shifts do not ripple through a settled clump
   REST_SLACK = 2
+  # After this many tries in a row, spawning places a unit without personal space
+  MAX_SPAWN_MISSES = 200
 
   attr_reader :units, :target, :bounds, :walls
 
@@ -51,23 +57,33 @@ class Swarm
     @bounds = bounds
     @walls = walls
     @target = nil
+    @index = SpatialIndex.new(units, reach: NEIGHBOR_REACH)
   end
 
-  # Scatters units around center, each with its personal space
+  # Scatters units around center, each with its personal space unless the
+  # bounds are too full for that
   def self.spawn(count:, center:, bounds:, walls: [])
     units = []
     radius = 0.0
+    misses = 0
     while units.size < count
       angle = rand * 2 * Math::PI
       distance = rand * radius
       unit = build_unit(x: center[:x] + (Math.cos(angle) * distance), y: center[:y] + (Math.sin(angle) * distance))
-      if units.any? { |other| crowds?(unit, other) }
-        radius += 1
-      else
+      too_full = misses > MAX_SPAWN_MISSES
+      if in_the_open?(unit, bounds, walls) && (too_full || units.none? { |other| crowds?(unit, other) })
         units << unit
+        misses = 0
+      else
+        radius += 1 if radius < bounds[:w] + bounds[:h]
+        misses += 1
       end
     end
     new(units: units, bounds: bounds, walls: walls)
+  end
+
+  def self.in_the_open?(unit, bounds, walls)
+    Geometry.inside_rect?(unit, bounds) && walls.none? { |wall| Geometry.intersect_rect?(unit, wall, 0) }
   end
 
   def self.crowds?(unit, other)
@@ -75,7 +91,7 @@ class Swarm
   end
 
   def self.build_unit(x:, y:)
-    { x: x, y: y, vx: 0.0, vy: 0.0, arrived: true }
+    { x: x, y: y, w: UNIT_SIZE, h: UNIT_SIZE, anchor_x: 0.5, anchor_y: 0.5, vx: 0.0, vy: 0.0, arrived: true }
   end
 
   def move_to(target)
@@ -85,18 +101,16 @@ class Swarm
 
   def tick
     starts = @units.map { |unit| [unit[:x], unit[:y]] }
+    # All before any moves, so every unit steers by where the others were
     @units.each do |unit|
       steer(unit)
     end
-    # Separate from steering, so every unit steered by where the others were
-    @units.each do |unit| # rubocop:disable Style/CombinableLoops
-      move(unit)
-      keep_in_bounds(unit)
-    end
+    move_units
     MAX_COLLISION_PASSES.times do
       break unless resolve_collisions
     end
     keep_actual_velocities(starts)
+    @index.update
     update_arrivals
   end
 
@@ -138,9 +152,8 @@ class Swarm
 
   def crowded?(unit)
     closest_allowed = PREFERRED_DISTANCE - REST_SLACK
-    @units.any? do |other|
-      !other.equal?(unit) &&
-        (other[:x] - unit[:x]).abs < closest_allowed && (other[:y] - unit[:y]).abs < closest_allowed
+    @index.neighbors_of(unit).any? do |other|
+      (other[:x] - unit[:x]).abs < closest_allowed && (other[:y] - unit[:y]).abs < closest_allowed
     end
   end
 
@@ -166,7 +179,7 @@ class Swarm
   def way_blocked?(unit)
     target_x = @target[:x] - unit[:x]
     target_y = @target[:y] - unit[:y]
-    @units.any? do |other|
+    @index.neighbors_of(unit).any? do |other|
       dx = other[:x] - unit[:x]
       dy = other[:y] - unit[:y]
       dx.abs < PREFERRED_DISTANCE && dy.abs < PREFERRED_DISTANCE &&
@@ -179,7 +192,7 @@ class Swarm
   def separation_velocity(unit)
     away_x = 0.0
     away_y = 0.0
-    @units.each do |other|
+    @index.neighbors_of(unit).each do |other|
       dx = unit[:x] - other[:x]
       dy = unit[:y] - other[:y]
       missing = PREFERRED_DISTANCE - [dx.abs, dy.abs].max
@@ -200,13 +213,28 @@ class Swarm
     [x * max / length, y * max / length]
   end
 
-  def move(unit)
-    unit[:x] += unit[:vx]
-    unit[:y] += unit[:vy]
+  # Moves units one after another, each until it touches something. The ones
+  # closest to the target go first and make room for the ones behind them.
+  def move_units
+    front_to_back = @target ? @units.sort_by { |unit| distance_to_target(unit) } : @units
+    front_to_back.each do |unit|
+      advance(unit, :x, unit[:vx])
+      advance(unit, :y, unit[:vy])
+    end
   end
 
-  # A blocked unit loses its speed instead of pressing into the crowd with
-  # full force every tick, which collisions could not push back in time.
+  def advance(unit, axis, amount)
+    before = unit[axis]
+    shift_within_bounds(unit, axis, amount)
+    across = axis == :x ? :y : :x
+    @index.neighbors_of(unit).each do |other|
+      next if (other[across] - unit[across]).abs >= UNIT_SIZE - OVERLAP_TOLERANCE
+
+      unit[axis] = stop_at_edges(before, unit[axis], other[axis] - UNIT_SIZE, other[axis] + UNIT_SIZE)
+    end
+  end
+
+  # A blocked unit loses its speed, which is also how it notices it is stuck.
   # Collisions never add speed: units pushed apart would fly off otherwise.
   def keep_actual_velocities(starts)
     @units.zip(starts).each do |unit, (start_x, start_y)|
@@ -223,17 +251,14 @@ class Swarm
   # anything overlapped
   def resolve_collisions
     found_overlap = false
-    @units.each_with_index do |a, i|
-      ((i + 1)...@units.size).each do |j|
-        b = @units[j]
-        next unless overlap(a, b)
+    @index.touching_pairs.each do |a, b|
+      next unless overlap(a, b)
 
-        separate(a, b)
-        found_overlap = true
-      end
+      separate(a, b)
+      found_overlap = true
     end
-    @units.each do |unit|
-      @walls.each do |wall|
+    @walls.each do |wall|
+      @index.touching(wall).each do |unit|
         axis, push = wall_overlap(unit, wall)
         next unless axis
 
@@ -275,8 +300,7 @@ class Swarm
     unit[axis] - before
   end
 
-  # Where along axis the unit ends up when moving there from before: at the
-  # wall's edge if it was outside the wall and the move crosses into it
+  # Where along axis the unit ends up when moving there from before
   def stop_at_wall(unit, axis, before, wall)
     other_axis, size = axis == :x ? %i[y w] : %i[x h]
     half = UNIT_SIZE / 2
@@ -284,14 +308,18 @@ class Swarm
                      [unit[other_axis] - half, wall[other_axis]].max
     return unit[axis] if overlap_across <= OVERLAP_TOLERANCE
 
-    near_edge = wall[axis] - half
-    far_edge = wall[axis] + wall[size] + half
-    if before <= near_edge + OVERLAP_TOLERANCE && unit[axis] > near_edge
+    stop_at_edges(before, unit[axis], wall[axis] - half, wall[axis] + wall[size] + half)
+  end
+
+  # Where a move from before to after ends when nothing may enter the space
+  # between the edges; a unit already inside it can move freely, to get out
+  def stop_at_edges(before, after, near_edge, far_edge)
+    if before <= near_edge + OVERLAP_TOLERANCE && after > near_edge
       near_edge
-    elsif before >= far_edge - OVERLAP_TOLERANCE && unit[axis] < far_edge
+    elsif before >= far_edge - OVERLAP_TOLERANCE && after < far_edge
       far_edge
     else
-      unit[axis]
+      after
     end
   end
 
@@ -327,11 +355,6 @@ class Swarm
     delta = b[axis] - a[axis]
     amount = UNIT_SIZE + SEPARATION_MARGIN - delta.abs
     delta.negative? ? -amount : amount
-  end
-
-  def keep_in_bounds(unit)
-    unit[:x] = unit[:x].clamp(*bounds_range(:x))
-    unit[:y] = unit[:y].clamp(*bounds_range(:y))
   end
 
   # Lowest and highest center coordinate along axis that keeps a unit inside
@@ -373,8 +396,8 @@ class Swarm
 
   def near_arrived_unit?(unit)
     reach = PREFERRED_DISTANCE + 1
-    @units.any? do |other|
-      other[:arrived] && !other.equal?(unit) &&
+    @index.neighbors_of(unit).any? do |other|
+      other[:arrived] &&
         (other[:x] - unit[:x]).abs <= reach && (other[:y] - unit[:y]).abs <= reach
     end
   end

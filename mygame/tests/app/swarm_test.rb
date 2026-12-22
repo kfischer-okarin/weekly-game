@@ -112,6 +112,31 @@ describe Swarm do
     assert.empty!(swarm.units.select { |unit| unit[:x] > 624 })
   end
 
+  test 'spawns a big swarm inside the bounds and outside of walls' do
+    walls = [{ x: 624, y: 0, w: 32, h: 340 }, { x: 624, y: 380, w: 32, h: 340 }]
+
+    swarm = Swarm.spawn(count: 300, center: { x: 320, y: 360 }, bounds: bounds, walls: walls)
+
+    assert.equal! swarm.units.size, 300
+    assert.empty! swarm.units_in_walls
+    assert.empty!(swarm.units.reject { |unit| unit[:x].between?(8, 1272) && unit[:y].between?(8, 712) })
+  end
+
+  test 'a crowd pressing against a wall never overlaps' do
+    walls = [{ x: 624, y: 0, w: 32, h: 720 }]
+    units = Array.new(300) { |i| Swarm.build_unit(x: 200 + ((i % 15) * 24), y: 100 + (i.idiv(15) * 24)) }
+    swarm = Swarm.new(units: units, bounds: bounds, walls: walls)
+
+    swarm.move_to({ x: 1200, y: 360 })
+    20.times do
+      10.times do
+        swarm.tick
+      end
+      assert.empty! swarm.overlapping_pairs
+      assert.empty! swarm.units_in_walls
+    end
+  end
+
   test 'a settled swarm comes to rest' do
     swarm = Swarm.spawn(count: 40, center: { x: 300, y: 300 }, bounds: bounds)
     swarm.move_to({ x: 600, y: 400 })
