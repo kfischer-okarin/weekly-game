@@ -1,8 +1,9 @@
 # A group of square units that move toward a shared target without overlapping.
 #
-# Units are hashes with their center in x/y. Each tick they steer toward the
-# target, move, drift away from neighbors that come closer than their personal
-# space, and then get pushed apart wherever they overlap. Personal space gives
+# Units are hashes with their center in x/y. Each tick every unit works out
+# the velocity it wants, toward the target plus away from neighbors that are
+# closer than their personal space, and turns its velocity toward it. Then all
+# units move and get pushed apart wherever they overlap. Personal space gives
 # way when there is no room for it; overlaps never do. A unit stops when it
 # reaches the target or comes within personal space of a unit that already
 # stopped close enough to it, so the swarm settles into a clump instead of
@@ -15,14 +16,20 @@ class Swarm
   # Gap between the edges of neighbors when they have room for it
   PERSONAL_SPACE = 8
   PREFERRED_DISTANCE = UNIT_SIZE + PERSONAL_SPACE
-  # Most a unit drifts per tick to regain its personal space: below MAX_SPEED,
-  # so steering still squeezes units together when it has to
-  SPREAD_SPEED = 1.0
+  # How fast a unit wants to move away from a neighbor it touches; it wants
+  # less the more personal space is left, and nothing once all of it is.
+  # Also the most it wants in total, however many neighbors crowd it, so a
+  # packed crowd does not push itself into overlaps faster than collisions undo
+  SEPARATION_SPEED = 1.5
   # Collision passes stop early once nothing overlaps; long chains of pressed
   # units need many passes to pass a push along
   MAX_COLLISION_PASSES = 40
   # Units touching edge to edge differ from UNIT_SIZE by float rounding
   OVERLAP_TOLERANCE = 0.01
+  # Overlapping units get pushed this much further apart than touching, so the
+  # tiny leftovers of passes pushing rows of pressed units back and forth stay
+  # below OVERLAP_TOLERANCE
+  SEPARATION_MARGIN = 0.1
   # How far from the target a unit may stop, relative to the clump's expected radius
   SETTLE_RADIUS_FACTOR = 0.8
   # Below this speed a unit next to a stopped one counts as blocked by it and
@@ -65,10 +72,10 @@ class Swarm
     starts = @units.map { |unit| [unit[:x], unit[:y]] }
     @units.each do |unit|
       steer(unit)
-      move(unit)
     end
-    keep_personal_space
-    @units.each do |unit|
+    # Separate from steering, so every unit steered by where the others were
+    @units.each do |unit| # rubocop:disable Style/CombinableLoops
+      move(unit)
       keep_in_bounds(unit)
     end
     MAX_COLLISION_PASSES.times do
@@ -92,35 +99,58 @@ class Swarm
 
   private
 
+  # Turns the unit's velocity toward the one it wants, by at most ACCELERATION
   def steer(unit)
-    if !@target || (unit[:arrived] && distance_to_target(unit) <= settle_radius)
-      unit[:vx] = 0.0
-      unit[:vy] = 0.0
-      return
-    end
-    return creep(unit) if unit[:arrived]
-
-    dx = @target[:x] - unit[:x]
-    dy = @target[:y] - unit[:y]
-    distance = Math.sqrt((dx * dx) + (dy * dy))
-    return if distance.zero?
-
-    speed = MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0)
-    steer_x = ((dx / distance) * speed) - unit[:vx]
-    steer_y = ((dy / distance) * speed) - unit[:vy]
-    steer_length = Math.sqrt((steer_x * steer_x) + (steer_y * steer_y))
-    if steer_length > ACCELERATION
-      steer_x = steer_x * ACCELERATION / steer_length
-      steer_y = steer_y * ACCELERATION / steer_length
-    end
-    unit[:vx] += steer_x
-    unit[:vy] += steer_y
+    goal_x, goal_y = goal_velocity(unit)
+    away_x, away_y = separation_velocity(unit)
+    wanted_x, wanted_y = limit_length(goal_x + away_x, goal_y + away_y, MAX_SPEED)
+    change_x, change_y = limit_length(wanted_x - unit[:vx], wanted_y - unit[:vy], ACCELERATION)
+    unit[:vx] += change_x
+    unit[:vy] += change_y
   end
 
-  def creep(unit)
+  # Toward the target: slowing down near it while moving, creeping when it
+  # stopped outside the settle radius, and not at all when it stopped inside
+  def goal_velocity(unit)
+    return [0.0, 0.0] unless @target
+
     distance = distance_to_target(unit)
-    unit[:vx] = (@target[:x] - unit[:x]) / distance * CREEP_SPEED
-    unit[:vy] = (@target[:y] - unit[:y]) / distance * CREEP_SPEED
+    speed = if !unit[:arrived]
+              MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0)
+            elsif distance > settle_radius
+              CREEP_SPEED
+            else
+              0.0
+            end
+    return [0.0, 0.0] if speed.zero? || distance.zero?
+
+    [(@target[:x] - unit[:x]) / distance * speed, (@target[:y] - unit[:y]) / distance * speed]
+  end
+
+  # Away from every neighbor closer than PREFERRED_DISTANCE, faster the less
+  # personal space is left
+  def separation_velocity(unit)
+    away_x = 0.0
+    away_y = 0.0
+    @units.each do |other|
+      dx = unit[:x] - other[:x]
+      dy = unit[:y] - other[:y]
+      missing = PREFERRED_DISTANCE - [dx.abs, dy.abs].max
+      distance = Math.sqrt((dx * dx) + (dy * dy))
+      next if missing <= 0 || distance.zero?
+
+      speed = SEPARATION_SPEED * missing / PERSONAL_SPACE
+      away_x += dx / distance * speed
+      away_y += dy / distance * speed
+    end
+    limit_length(away_x, away_y, SEPARATION_SPEED)
+  end
+
+  def limit_length(x, y, max)
+    length = Math.sqrt((x * x) + (y * y))
+    return [x, y] if length <= max
+
+    [x * max / length, y * max / length]
   end
 
   def move(unit)
@@ -135,46 +165,6 @@ class Swarm
       unit[:vx] = unit[:x] - start_x
       unit[:vy] = unit[:y] - start_y
     end
-  end
-
-  # Moves units that are closer than PREFERRED_DISTANCE away from each other,
-  # each by at most SPREAD_SPEED per tick
-  def keep_personal_space
-    drifts = Array.new(@units.size) { [0.0, 0.0] }
-    @units.each_with_index do |a, i|
-      ((i + 1)...@units.size).each do |j|
-        drift_x, drift_y = spread_drift(a, @units[j])
-        drifts[i][0] -= drift_x
-        drifts[i][1] -= drift_y
-        drifts[j][0] += drift_x
-        drifts[j][1] += drift_y
-      end
-    end
-    @units.zip(drifts).each do |unit, drift|
-      apply_drift(unit, *drift)
-    end
-  end
-
-  # How far b should move away from a (a moves the opposite way), splitting
-  # the missing distance between them
-  def spread_drift(a, b)
-    dx = b[:x] - a[:x]
-    dy = b[:y] - a[:y]
-    missing = PREFERRED_DISTANCE - [dx.abs, dy.abs].max
-    distance = Math.sqrt((dx * dx) + (dy * dy))
-    return [0.0, 0.0] if missing <= 0 || distance.zero?
-
-    scale = missing / 2 / distance
-    [dx * scale, dy * scale]
-  end
-
-  def apply_drift(unit, drift_x, drift_y)
-    length = Math.sqrt((drift_x * drift_x) + (drift_y * drift_y))
-    return if length.zero?
-
-    scale = [1.0, SPREAD_SPEED / length].min
-    unit[:x] += drift_x * scale
-    unit[:y] += drift_y * scale
   end
 
   # Pushes each overlapping pair apart and units out of walls; returns whether
@@ -279,10 +269,11 @@ class Swarm
   end
 
   # How far b has to move away from a along axis to stop overlapping on it,
-  # signed by direction; only meaningful when they overlap on that axis
+  # with SEPARATION_MARGIN to spare, signed by direction; only meaningful when
+  # they overlap on that axis
   def push_along(a, b, axis)
     delta = b[axis] - a[axis]
-    amount = UNIT_SIZE - delta.abs
+    amount = UNIT_SIZE + SEPARATION_MARGIN - delta.abs
     delta.negative? ? -amount : amount
   end
 
