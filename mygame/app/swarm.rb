@@ -1,4 +1,5 @@
 require 'app/jam_avoider'
+require 'app/look_ahead'
 require 'app/spatial_index'
 
 # A group of round units that move toward a shared target without overlapping.
@@ -98,16 +99,23 @@ class Swarm
   # A stopped unit rests after it moved less than this for that many ticks
   REST_TOLERANCE = 0.5
   REST_DELAY = 30
+  # In how many ticks each unit looks ahead once, and up to how far from where the
+  # swarm is going to stop
+  LOOK_INTERVAL = 8
+  LOOK_AHEAD_MARGIN = 80
   # After this many tries in a row, spawning places a unit without personal space
   MAX_SPAWN_MISSES = 200
 
   attr_reader :units, :target, :map
   # Whether units take another way when theirs is jammed
   attr_accessor :avoids_jams
+  # Whether units walk around others before they bump into them, see LookAhead
+  attr_accessor :looks_ahead
 
   # Units that start in a wall or outside the map's bounds get moved out
   def initialize(units:, map:)
     @avoids_jams = true
+    @looks_ahead = true
     @units = units
     @map = map
     @target = nil
@@ -116,6 +124,7 @@ class Swarm
       unit.merge!(map.nearest_open_spot(unit[:x], unit[:y], UNIT_RADIUS))
     end
     @index = SpatialIndex.new(units, reach: NEIGHBOR_REACH)
+    @look_ahead = LookAhead.new(index: @index, map: map, unit_size: UNIT_SIZE)
   end
 
   # Scatters units around center, each with its personal space unless the
@@ -172,7 +181,8 @@ class Swarm
       update_waypoint(unit)
       unit.merge!(
         arrived: false, resting: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit),
-        arrived_at: 0, reaction_ticks: MIN_REACTION_TICKS + rand(MIN_REACTION_TICKS * 2)
+        arrived_at: 0, reaction_ticks: MIN_REACTION_TICKS + rand(MIN_REACTION_TICKS * 2),
+        turn: [1.0, 0.0], safe_speed: unit[:speed]
       )
     end
     @jam_avoider = JamAvoider.new(
@@ -329,7 +339,19 @@ class Swarm
     return [0.0, 0.0] if speed.zero? || distance.zero?
 
     direction_x, direction_y = direction_between(unit, unit[:waypoint])
-    [direction_x * speed, direction_y * speed]
+    return [direction_x * speed, direction_y * speed] unless looks_ahead_now?(unit, distance)
+
+    if ((@ticks + unit[:spatial_id]) % LOOK_INTERVAL).zero?
+      unit[:turn], unit[:safe_speed] = @look_ahead.look(unit, direction_x, direction_y)
+    end
+    cos, sin = unit[:turn]
+    speed = [speed, unit[:safe_speed]].min
+    [((direction_x * cos) - (direction_y * sin)) * speed, ((direction_x * sin) + (direction_y * cos)) * speed]
+  end
+
+  # Not where the swarm stops: units have to get close to each other there
+  def looks_ahead_now?(unit, distance)
+    @looks_ahead && !unit[:arrived] && distance > @settle_radius + LOOK_AHEAD_MARGIN
   end
 
   # Which share of its speed a unit uses: less the longer it gets no closer, so

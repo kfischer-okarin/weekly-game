@@ -23,6 +23,13 @@ module Credits
       published_in: 'Pedestrian and Evacuation Dynamics 2016, arXiv:1610.07901',
       url: 'https://arxiv.org/abs/1610.07901',
       used_for: 'People follow others who take another way'
+    },
+    {
+      authors: 'Mehdi Moussaïd, Dirk Helbing, Guy Theraulaz', year: 2011,
+      title: 'How simple rules determine pedestrian behavior and crowd disasters',
+      published_in: 'Proceedings of the National Academy of Sciences 108(17), 6884-6888',
+      url: 'https://doi.org/10.1073/pnas.1016507108',
+      used_for: 'People look ahead, walk around others and slow down in time'
     }
   ].freeze
 end

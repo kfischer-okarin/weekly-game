@@ -295,6 +295,8 @@ describe Swarm do
     corridor = GameMap.new(bounds: { x: 0, y: 300, w: 2000, h: 36 })
     units = Array.new(80) { |i| Swarm.build_unit(x: 20 + (i.idiv(2) * 20), y: i.even? ? 308 : 328) }
     swarm = Swarm.new(units: units, map: corridor)
+    # This is only about how soon they notice that others stopped
+    swarm.looks_ahead = false
     swarm.move_to({ x: 1900, y: 318 })
     # As if they had been stuck for a long time, when the first ones stop
     units.each do |unit|

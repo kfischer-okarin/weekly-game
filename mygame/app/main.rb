@@ -20,6 +20,7 @@ def tick(args)
   $swarm.move_to($camera.to_world(mouse)) if mouse.click
 
   $swarm.avoids_jams = $debug_menu.on?(:avoid_jams)
+  $swarm.looks_ahead = $debug_menu.on?(:look_ahead)
   $swarm.tick
   render(args)
 end
@@ -37,7 +38,8 @@ def start_game
       { id: :simulation_state, label: 'Simulation state (moving, stopped)', on: false },
       { id: :ways, label: 'Ways to the target, jams in red', on: false },
       { id: :frame_rate, label: 'Frame rate', on: true },
-      { id: :avoid_jams, label: 'Units avoid jams', on: true }
+      { id: :avoid_jams, label: 'Units avoid jams', on: true },
+      { id: :look_ahead, label: 'Units look ahead', on: true }
     ]
   )
 end
