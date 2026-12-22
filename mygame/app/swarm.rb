@@ -1,3 +1,4 @@
+require 'app/jam_avoider'
 require 'app/spatial_index'
 
 # A group of round units that move toward a shared target without overlapping.
@@ -88,9 +89,12 @@ class Swarm
   MAX_SPAWN_MISSES = 200
 
   attr_reader :units, :target, :map
+  # Whether units take another way when theirs is jammed
+  attr_accessor :avoids_jams
 
   # Units that start in a wall or outside the map's bounds get moved out
   def initialize(units:, map:)
+    @avoids_jams = true
     @units = units
     @map = map
     @target = nil
@@ -145,6 +149,15 @@ class Swarm
       update_waypoint(unit)
       unit.merge!(arrived: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit))
     end
+    @jam_avoider = JamAvoider.new(
+      units: @units, graph: @map.graph_for(UNIT_RADIUS), target: @target, index: @index,
+      ignored_distance: PREFERRED_DISTANCE * Math.sqrt(@units.size)
+    )
+  end
+
+  # Where units are held up on their way, see JamAvoider
+  def jams
+    @avoids_jams && @jam_avoider ? @jam_avoider.jams : []
   end
 
   def tick
@@ -169,6 +182,7 @@ class Swarm
     return unless @target
 
     measure_more_space(SPOTS_AT_ONCE)
+    @jam_avoider.tick { |unit, waypoint| take_other_way(unit, waypoint) } if avoids_jams
     update_waypoints
     update_arrivals
   end
@@ -186,6 +200,12 @@ class Swarm
   end
 
   private
+
+  # The other way is longer, so what counts as getting closer starts over
+  def take_other_way(unit, waypoint)
+    unit[:waypoint] = waypoint
+    unit.merge!(giving_way: 0, waiting: 0, closest: distance_to_target(unit))
+  end
 
   # Turns each unit's velocity toward the one it wants, by at most ACCELERATION
   def steer_units

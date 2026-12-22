@@ -39,9 +39,20 @@ class VisibilityGraph
     @visible_from_cells = {}
   end
 
-  # The Routes for everyone who wants to get to the target
-  def routes_to(target)
-    Routes.new(self, target)
+  # The Routes for everyone who wants to get to the target. delays tells for
+  # indexes of points how much longer the ways past them count, e.g. for jams.
+  def routes_to(target, delays: {})
+    Routes.new(self, target, delays)
+  end
+
+  # Indexes of the points up to that far away on both axes, the point itself
+  # included
+  def points_close_to(index, distance)
+    point = @points[index]
+    corners = @corner_grid ? @corner_grid.near(point[:x], point[:y]) : @corners
+    corners = corners.select { |corner| (corner[:x] - point[:x]).abs <= distance }
+    corners = corners.select { |corner| (corner[:y] - point[:y]).abs <= distance }
+    corners.map { |corner| corner[:index] }
   end
 
   # Whether a circle can move from one point to the other in a straight line
@@ -192,27 +203,51 @@ class VisibilityGraph
   # Works its way outward from the target only as far as someone asks for, with
   # Dijkstra's algorithm.
   class Routes
-    def initialize(graph, target)
+    def initialize(graph, target, delays)
       @graph = graph
-      @direct = { x: target[:x], y: target[:y], distance: 0 }
+      @delays = delays
+      @direct = { x: target[:x], y: target[:y], distance: 0, cost: 0 }
       # Waypoints by the index of their point, for all points reached so far
       @waypoints = {}
-      # [distance to the target, index, next waypoint] of the points to go on with
+      # [cost, index, next waypoint, distance] of the points to go on with
       @frontier = MinHeap.new
       graph.points_in_view(@direct).each do |index|
-        @frontier.push([Geometry.distance(graph.points[index], @direct), index, @direct])
+        add_to_frontier(index, Geometry.distance(graph.points[index], @direct), @direct)
       end
     end
 
+    # Works ahead, so that questions about positions with ways up to that cost
+    # are answered quickly. Does nothing once it got there.
+    def reach_points(count, up_to:)
+      count.times do
+        return if reached?(up_to)
+
+        reach_next_point
+      end
+    end
+
+    # Whether all ways up to that cost are found
+    def reached?(cost)
+      @frontier.first.nil? || @frontier.first[0] > cost
+    end
+
     # Where to go in a straight line from the position: the target itself or the
-    # next corner, with the :distance that is left from there and the :next
-    # waypoint after it. nil if there is no way to the target.
+    # next corner. nil if there is no way to the target. Tells the :distance that
+    # is left from there, its :cost, which is the distance with all delays, the
+    # :next waypoint after it, and for corners the :index of the point.
     def next_waypoint(position)
       position = @graph.nearest_clear_spot(position)
       return @direct if clear_way?(position, @direct)
 
       best_waypoint(position, @graph.visible_points(position)) ||
         (@graph.view_distance && best_waypoint(position, @graph.points_in_view(position)))
+    end
+
+    # Like next_waypoint, but only for ways past corners with a :cost up to the
+    # limit. Quick after reach_points got that far.
+    def cheap_waypoint(position, limit)
+      position = @graph.nearest_clear_spot(position)
+      best_waypoint(position, @graph.visible_points(position), limit)
     end
 
     # Like next_waypoint, but quick for someone who already has a waypoint: goes
@@ -233,7 +268,7 @@ class VisibilityGraph
     end
 
     # The one of the points with a clear line that has the shortest way
-    def best_waypoint(position, indexes)
+    def best_waypoint(position, indexes, limit = Float::INFINITY)
       distances = {}
       indexes.each do |index|
         distance = Geometry.distance(position, @graph.points[index])
@@ -241,7 +276,7 @@ class VisibilityGraph
         distances[index] = distance if distance >= MARGIN
       end
       until distances.empty?
-        index = closest_to_target(distances)
+        index = closest_to_target(distances, limit)
         return nil unless index
         return @waypoints[index] if @graph.clear_line?(position, @waypoints[index])
 
@@ -250,32 +285,39 @@ class VisibilityGraph
     end
 
     # Which of the points has the shortest way to the target, given how far each
-    # is away
-    def closest_to_target(distances)
-      length_by = ->(index) { distances[index] + @waypoints[index][:distance] }
-      best = distances.keys.select { |index| @waypoints[index] }.min_by(&length_by)
-      # All points not reached yet are at least as far as the closest open one
-      while @frontier.first && (best.nil? || @frontier.first[0] < length_by.call(best))
+    # is away. Does not search for ways that cost more than the limit.
+    def closest_to_target(distances, limit)
+      cost_by = ->(index) { distances[index] + @waypoints[index][:cost] }
+      best = distances.keys.select { |index| @waypoints[index] }.min_by(&cost_by)
+      # All points not reached yet cost at least as much as the cheapest open one
+      while @frontier.first && @frontier.first[0] <= limit && (best.nil? || @frontier.first[0] < cost_by.call(best))
         index = reach_next_point
         next unless index && distances[index]
 
-        best = index if best.nil? || length_by.call(index) < length_by.call(best)
+        best = index if best.nil? || cost_by.call(index) < cost_by.call(best)
       end
       best
     end
 
-    # Returns its index, nil if it was reached on a shorter way before
+    # Returns its index, nil if it was reached on a better way before
     def reach_next_point
-      distance, index, next_waypoint = @frontier.pop
+      cost, index, next_waypoint, distance = @frontier.pop
       return nil if @waypoints[index]
 
       point = @graph.points[index]
-      waypoint = { x: point[:x], y: point[:y], distance: distance, next: next_waypoint }
+      waypoint = {
+        x: point[:x], y: point[:y], index: index, distance: distance, cost: cost, next: next_waypoint
+      }
       @waypoints[index] = waypoint
       @graph.links[index].each do |other_index, length|
-        @frontier.push([distance + length, other_index, waypoint]) unless @waypoints[other_index]
+        add_to_frontier(other_index, length, waypoint) unless @waypoints[other_index]
       end
       index
+    end
+
+    def add_to_frontier(index, length, next_waypoint)
+      cost = next_waypoint[:cost] + length + (@delays[index] || 0)
+      @frontier.push([cost, index, next_waypoint, next_waypoint[:distance] + length])
     end
   end
 end

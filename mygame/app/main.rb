@@ -19,6 +19,7 @@ def tick(args)
   $camera.tick(mouse)
   $swarm.move_to($camera.to_world(mouse)) if mouse.click
 
+  $swarm.avoids_jams = $debug_menu.on?(:avoid_jams)
   $swarm.tick
   render(args)
 end
@@ -34,8 +35,9 @@ def start_game
   $debug_menu = DebugMenu.new(
     [
       { id: :simulation_state, label: 'Simulation state (moving, stopped)', on: false },
-      { id: :ways, label: 'Ways to the target', on: false },
-      { id: :frame_rate, label: 'Frame rate', on: true }
+      { id: :ways, label: 'Ways to the target, jams in red', on: false },
+      { id: :frame_rate, label: 'Frame rate', on: true },
+      { id: :avoid_jams, label: 'Units avoid jams', on: true }
     ]
   )
 end
@@ -44,7 +46,7 @@ def render(args)
   outputs = args.outputs
   outputs.background_color = CityView::STREET_COLOR.values
   outputs.primitives << $city_view.sprites($camera)
-  outputs.primitives << way_lines if $debug_menu.on?(:ways)
+  outputs.primitives << [way_lines, jam_markers] if $debug_menu.on?(:ways)
   outputs.primitives << target_marker($swarm.target) if $swarm.target
   draw_circle_target(args)
   outputs.primitives << unit_sprites
@@ -78,6 +80,17 @@ def line_between(start, goal, color)
     x: $camera.screen_x(start[:x]), y: $camera.screen_y(start[:y]),
     x2: $camera.screen_x(goal[:x]), y2: $camera.screen_y(goal[:y]), **color
   }
+end
+
+# Bigger the more units are held up there
+def jam_markers
+  $swarm.jams.map do |jam|
+    size = 16 + jam[:units]
+    {
+      x: $camera.screen_x(jam[:x]), y: $camera.screen_y(jam[:y]), w: size, h: size, anchor_x: 0.5, anchor_y: 0.5,
+      path: :circle, r: 240, g: 50, b: 40, a: 110
+    }
+  end
 end
 
 def target_marker(target)
