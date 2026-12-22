@@ -17,7 +17,14 @@ class Swarm
   # Diameter: units are circles
   UNIT_SIZE = 16
   UNIT_RADIUS = UNIT_SIZE.idiv(2)
-  MAX_SPEED = 3.0
+  NORMAL_SPEED = 3.0
+  # Standard deviation of the speeds that units want to walk at, as a share of
+  # NORMAL_SPEED: 0.26 m/s at an average of 1.34 (Kemloh Wagoum et al. 2011)
+  SPEED_VARIATION = 0.26 / 1.34
+  # No unit walks slower or faster than this. NEIGHBOR_REACH depends on the
+  # maximum: two units must not get from out of reach to touching in one tick.
+  MIN_SPEED = 1.8
+  MAX_SPEED = 4.2
   ACCELERATION = 0.4
   SLOWDOWN_DISTANCE = 48
   # Gap between the edges of neighbors when they have room for it
@@ -120,7 +127,9 @@ class Swarm
     while units.size < count
       angle = rand * 2 * Math::PI
       distance = rand * radius
-      unit = build_unit(x: center[:x] + (Math.cos(angle) * distance), y: center[:y] + (Math.sin(angle) * distance))
+      unit = build_unit(
+        x: center[:x] + (Math.cos(angle) * distance), y: center[:y] + (Math.sin(angle) * distance), speed: random_speed
+      )
       too_full = misses > MAX_SPAWN_MISSES
       if map.room_for?(unit[:x], unit[:y], UNIT_RADIUS) && (too_full || units.none? { |other| crowds?(unit, other) })
         units << unit
@@ -137,9 +146,17 @@ class Swarm
     ((unit[:x] - other[:x])**2) + ((unit[:y] - other[:y])**2) < PREFERRED_DISTANCE**2
   end
 
-  def self.build_unit(x:, y:)
+  # Normally distributed around NORMAL_SPEED
+  def self.random_speed
+    # Box-Muller transform
+    deviation = Math.sqrt(-2 * Math.log(1 - rand)) * Math.cos(2 * Math::PI * rand)
+    (NORMAL_SPEED * (1 + (SPEED_VARIATION * deviation))).clamp(MIN_SPEED, MAX_SPEED)
+  end
+
+  # speed is how fast the unit walks when nothing is in its way
+  def self.build_unit(x:, y:, speed: NORMAL_SPEED)
     {
-      x: x, y: y, w: UNIT_SIZE, h: UNIT_SIZE, anchor_x: 0.5, anchor_y: 0.5,
+      x: x, y: y, w: UNIT_SIZE, h: UNIT_SIZE, anchor_x: 0.5, anchor_y: 0.5, speed: speed,
       vx: 0.0, vy: 0.0, arrived: true, resting: false, giving_way: 0
     }
   end
@@ -258,7 +275,7 @@ class Swarm
     return [goal_x, goal_y] if ignores_personal_space?(unit)
 
     away_x, away_y = separation_velocity(unit, @index.neighbors_of(unit))
-    limit_length(goal_x + away_x, goal_y + away_y, MAX_SPEED)
+    limit_length(goal_x + away_x, goal_y + away_y, unit[:speed])
   end
 
   # When units are stuck against each other, the one closer to the target goes
@@ -303,7 +320,7 @@ class Swarm
 
     distance = distance_to_target(unit)
     speed = if !unit[:arrived]
-              MAX_SPEED * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0) * eagerness(unit)
+              unit[:speed] * (distance / SLOWDOWN_DISTANCE).clamp(0.2, 1.0) * eagerness(unit)
             elsif distance > @settle_radius && !way_blocked?(unit)
               CREEP_SPEED
             else

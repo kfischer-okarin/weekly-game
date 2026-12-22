@@ -16,6 +16,17 @@ describe Swarm do
   # Stopped units rest without their full personal space, but keep most of it
   let(:resting_distance) { Swarm::UNIT_SIZE + (Swarm::PERSONAL_SPACE / 2) }
 
+  test 'units walk at different speeds, like people do' do
+    srand(1)
+    speeds = Array.new(1000) { Swarm.random_speed }
+
+    average = speeds.inject(:+) / speeds.size
+    deviation = Math.sqrt(speeds.map { |speed| (speed - average)**2 }.inject(:+) / speeds.size)
+    assert.true! (average / Swarm::NORMAL_SPEED).between?(0.97, 1.03), "average #{average}"
+    assert.true! (deviation / Swarm::NORMAL_SPEED).between?(0.16, 0.22), "deviation #{deviation}"
+    assert.true! speeds.min >= Swarm::MIN_SPEED && speeds.max <= Swarm::MAX_SPEED
+  end
+
   test 'spawns units with their personal space, so they stay where they are' do
     swarm = Swarm.spawn(count: 40, center: { x: 320, y: 360 }, map: open_map)
     spawned = swarm.units.map { |unit| unit.slice(:x, :y) }
