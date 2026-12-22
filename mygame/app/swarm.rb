@@ -65,6 +65,10 @@ class Swarm
   PROGRESS = 2
   # Side length of the squares that the space around the target is measured in
   SPOT_SIZE = 40
+  # How many of them get measured per tick
+  SPOTS_AT_ONCE = 15
+  # How many units per tick look around in case a new target comes
+  UNITS_PREPARING_AT_ONCE = 5
   # In how many ticks each unit looks for its way once
   WAYPOINT_INTERVAL = 10
   # Below this speed a moving unit counts as stuck
@@ -135,8 +139,9 @@ class Swarm
   def move_to(target)
     @target = @map.nearest_open_spot(target[:x], target[:y], UNIT_RADIUS)
     @routes = @map.routes_to(@target, UNIT_RADIUS)
-    @settle_radius = settle_radius
+    start_measuring_space
     @units.each do |unit|
+      unit[:waypoint] = nil
       update_waypoint(unit)
       unit.merge!(arrived: false, giving_way: 0, waiting: 0, closest: distance_to_target(unit))
     end
@@ -159,8 +164,11 @@ class Swarm
     end
     keep_actual_velocities(starts)
     @index.update
+    @ticks += 1
+    prepare_for_new_target
     return unless @target
 
+    measure_more_space(SPOTS_AT_ONCE)
     update_waypoints
     update_arrivals
   end
@@ -389,10 +397,18 @@ class Swarm
     distance_between(a, b) < UNIT_SIZE - OVERLAP_TOLERANCE
   end
 
+  # A new target needs the ways of all units at once. Seeing what is around them
+  # takes most of the time for that, so they do it beforehand, in turns.
+  def prepare_for_new_target
+    graph = @map.graph_for(UNIT_RADIUS)
+    UNITS_PREPARING_AT_ONCE.times do |offset|
+      graph.visible_points(@units[((@ticks * UNITS_PREPARING_AT_ONCE) + offset) % @units.size])
+    end
+  end
+
   # Looking for the way takes too long to do it for every unit in every tick, so
   # they take turns. Close to a corner it matters to turn in time, though.
   def update_waypoints
-    @ticks += 1
     @units.each_with_index do |unit, index|
       waypoint = unit[:waypoint]
       close_to_corner = waypoint[:distance].positive? && distance_between(unit, waypoint) < UNIT_SIZE
@@ -402,7 +418,8 @@ class Swarm
 
   # Without a way to the target the unit goes straight toward it as far as it can
   def update_waypoint(unit)
-    waypoint = @routes.next_waypoint(unit)
+    known = unit[:waypoint] unless unit[:unreachable]
+    waypoint = known ? @routes.following_waypoint(unit, known) : @routes.next_waypoint(unit)
     unit[:unreachable] = waypoint.nil?
     unit[:waypoint] = waypoint || @target.merge(distance: 0)
   end
@@ -456,12 +473,34 @@ class Swarm
   # How far from the target units may stop next to a stopped unit: as far as
   # the swarm reaches when it fills the open space around the target. The way
   # there counts, so the other side of a wall is further away than it looks.
-  def settle_radius
-    spots = @map.open_spots(SPOT_SIZE, UNIT_RADIUS).map { |spot| spot.merge(waypoint: @routes.next_waypoint(spot)) }
-    distances = spots.select { |spot| spot[:waypoint] }.map { |spot| distance_to_target(spot) }
-    needed_spots = @units.size * (PREFERRED_DISTANCE**2) / (SPOT_SIZE**2)
-    furthest = distances.sort[needed_spots.ceil] || distances.max || 0
-    furthest * SETTLE_RADIUS_FACTOR
+  #
+  # Finding the ways from many spots takes a while, so this only starts it and
+  # measure_more_space goes on in the following ticks.
+  def start_measuring_space
+    area = @units.size * (PREFERRED_DISTANCE**2)
+    @needed_spots = (area / (SPOT_SIZE**2)).ceil
+    # About half of the area can be walls
+    spots = @map.open_spots(SPOT_SIZE, UNIT_RADIUS, center: @target, distance: Math.sqrt(area) + SPOT_SIZE)
+    @unmeasured_spots = spots.sort_by { |spot| distance_between(spot, @target) }
+    @spot_distances = []
+    @settle_radius = 0
+    measure_more_space(SPOTS_AT_ONCE * 4)
+  end
+
+  def measure_more_space(count)
+    return if @unmeasured_spots.empty?
+
+    @unmeasured_spots.slice!(0, count).each do |spot|
+      spot[:waypoint] = @routes.next_waypoint(spot)
+      @spot_distances << distance_to_target(spot) if spot[:waypoint]
+    end
+    @spot_distances.sort!
+    furthest = @spot_distances[@needed_spots] || @spot_distances.last || 0
+    @settle_radius = furthest * SETTLE_RADIUS_FACTOR
+
+    # All others are further away than what is needed even in a straight line
+    enough = @spot_distances.size > @needed_spots
+    @unmeasured_spots.clear if enough && distance_between(@unmeasured_spots.first || @target, @target) >= furthest
   end
 
   def blocked?(unit)

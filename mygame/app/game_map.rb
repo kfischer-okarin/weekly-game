@@ -1,3 +1,4 @@
+require 'app/rect_grid'
 require 'app/visibility_graph'
 
 # The area things move in: its outer bounds and the walls inside it, all rects
@@ -7,31 +8,42 @@ class GameMap
   # Getting out of one wall can lead into another one
   MAX_PUSHES = 10
 
+  # Walls up to this far away from a circle's center are quick to find
+  WALL_REACH = 64
+
   attr_reader :bounds, :walls
 
-  def initialize(bounds:, walls: [])
+  # Big maps need a view_distance, see VisibilityGraph
+  def initialize(bounds:, walls: [], view_distance: nil)
     @bounds = bounds
     @walls = walls
+    @view_distance = view_distance
+    @wall_grid = RectGrid.new(walls, reach: WALL_REACH)
     @graphs = {}
   end
 
   # The shortest ways to the target for circles of that size, see
   # VisibilityGraph::Routes
   def routes_to(target, radius)
-    @graphs[radius] ||= VisibilityGraph.new(bounds: @bounds, walls: @walls, radius: radius)
-    @graphs[radius].routes_to(target)
+    graph_for(radius).routes_to(target)
   end
 
-  # Spots in a grid with that spacing where a circle has room
-  def open_spots(spacing, radius)
-    columns = (@bounds[:w] / spacing).ceil
-    rows = (@bounds[:h] / spacing).ceil
-    # Centered in the bounds, so that even narrow ones have spots
-    left = @bounds[:x] + ((@bounds[:w] - ((columns - 1) * spacing)) / 2)
-    bottom = @bounds[:y] + ((@bounds[:h] - ((rows - 1) * spacing)) / 2)
-    spots = Array.new(columns * rows) do |index|
-      { x: left + ((index % columns) * spacing), y: bottom + (index.idiv(columns) * spacing) }
+  # The VisibilityGraph for circles of that size. The first time it takes a
+  # while on big maps.
+  def graph_for(radius)
+    @graphs[radius] ||= VisibilityGraph.new(bounds: @bounds, walls: @walls, radius: radius, view_distance: @view_distance)
+  end
+
+  # Spots in a grid with that spacing where a circle has room, all of them or
+  # only those up to a distance from the center on both axes
+  def open_spots(spacing, radius, center: nil, distance: nil)
+    columns = coordinates(@bounds[:x], @bounds[:w], spacing)
+    rows = coordinates(@bounds[:y], @bounds[:h], spacing)
+    if center
+      columns = columns.select { |x| (x - center[:x]).abs <= distance }
+      rows = rows.select { |y| (y - center[:y]).abs <= distance }
     end
+    spots = rows.flat_map { |y| columns.map { |x| { x: x, y: y } } }
     spots.select { |spot| room_for?(spot[:x], spot[:y], radius) }
   end
 
@@ -59,13 +71,21 @@ class GameMap
   # Negative room means that they overlap by that much.
   def limits_at(x, y, radius, reach)
     limits = bounds_limits(x, y, radius)
-    @walls.each do |wall|
+    walls = radius + reach <= WALL_REACH ? @wall_grid.near(x, y) : @walls
+    walls.each do |wall|
       limits << wall_limit(x, y, radius, wall)
     end
     limits.select { |_, _, room| room <= reach }
   end
 
   private
+
+  # Evenly spaced and centered, so that even narrow bounds have some
+  def coordinates(start, length, spacing)
+    count = (length / spacing).ceil
+    first = start + ((length - ((count - 1) * spacing)) / 2)
+    Array.new(count) { |index| first + (index * spacing) }
+  end
 
   def bounds_limits(x, y, radius)
     [
