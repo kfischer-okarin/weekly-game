@@ -59,6 +59,15 @@ describe VisibilityGraph do
     assert.equal! way(graph, { x: 94, y: 206 }, { x: 300, y: 50 }).last, { x: 300, y: 50 }
   end
 
+  test 'finds the way to a target that touches a corner diagonally' do
+    graph = graph_around([{ x: 100, y: 0, w: 50, h: 200 }])
+    routes = graph.routes_to({ x: 156, y: 206 })
+
+    waypoint = routes.next_waypoint({ x: 50, y: 50 })
+
+    assert.equal! waypoint&.slice(:x, :y), { x: 91, y: 209 }
+  end
+
   test 'finds the way through several walls' do
     graph = graph_around([{ x: 100, y: 0, w: 20, h: 250 }, { x: 200, y: 50, w: 20, h: 250 }])
 

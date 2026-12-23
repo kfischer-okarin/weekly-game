@@ -93,6 +93,7 @@ class VisibilityGraph
 
   # Indexes of all points in view_distance with a clear line from there
   def points_in_view(position)
+    position = nearest_clear_spot(position)
     candidates = @view_distance ? @corner_grid.near(position[:x], position[:y]) : @corners
     candidates.select { |corner| in_view?(position, corner) && clear_line?(position, corner) }
               .map { |corner| corner[:index] }
@@ -207,6 +208,8 @@ class VisibilityGraph
     def initialize(graph, target, delays, last_delays)
       @graph = graph
       @delays = delays
+      # Otherwise there would be no way to a target that touches a wall's corner
+      target = graph.nearest_clear_spot(target)
       @direct = { x: target[:x], y: target[:y], distance: 0, cost: 0 }
       # Waypoints by the index of their point, for all points reached so far
       @waypoints = {}
