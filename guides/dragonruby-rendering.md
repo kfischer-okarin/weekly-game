@@ -51,6 +51,8 @@ Engine behavior that matters once a game draws into render targets, blends in mo
 ## Pixel arrays
 
 - `args.pixel_array(name).pixels` holds one integer per pixel with red in the lowest byte: `0xAABBGGRR`. Measured in 7.24: `0xFF0000FF` is opaque red and `0xFFFF0000` opaque blue. The engine's `samples/07_advanced_rendering/06_pixel_arrays` only uses green, which reads the same in either order.
+- The engine keeps drawing a pixel array until it gets a new one with that name, but it does not keep the pixels for changing them: `args.pixel_array(name)` in a later tick is empty again, with a size of 0×0. So keep the pixels in your own Array, and set `w`, `h` and `pixels=` to all of it in each tick that changes something (measured in 7.24).
+- `scale_quality_enum: 1` on the sprite blends the pixels when it is drawn bigger. Transparent pixels need the RGB of the opaque ones next to them, because it gets blended, too.
 
 ## Sprites
 
