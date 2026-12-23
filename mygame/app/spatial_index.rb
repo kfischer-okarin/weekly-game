@@ -1,13 +1,18 @@
 # Finds items that are close to each other without comparing every pair in Ruby.
 #
-# Items are hashes that work as engine rects (x, y, w, h and anchors). The list
-# must stay the same, but items may move: neighbors_of answers for where they
-# were at the last update, everything else for where they are now.
+# Items are hashes that work as engine rects (x, y, w, h and anchors). Items may
+# move: neighbors_of answers for where they were at the last update, everything
+# else for where they are now.
 class SpatialIndex
   # reach is the center distance up to which items are neighbors
   def initialize(items, reach:)
     @items = items
     @reach = reach
+    items_changed
+  end
+
+  # Has to be called after adding or removing items
+  def items_changed
     @items.each_with_index do |item, id|
       item[:spatial_id] = id
     end

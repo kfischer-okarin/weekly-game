@@ -110,6 +110,11 @@ class JamAvoider
     @queues.map { |index, queue| @graph.points[index].merge(units: queue[:units]) }
   end
 
+  # Has to be called after units were removed from the swarm
+  def forget_removed
+    @followers.reject! { |_, unit| unit[:removed] }
+  end
+
   # Yields each unit that should take another way, with its new waypoint
   def tick(&block)
     @ticks += 1

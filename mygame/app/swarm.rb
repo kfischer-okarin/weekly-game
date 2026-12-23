@@ -191,6 +191,23 @@ class Swarm
     )
   end
 
+  # Takes units out of the swarm. The ones around them get to know, because they
+  # may have more room now.
+  def remove(units)
+    return if units.empty?
+
+    units.each do |unit|
+      unit[:removed] = true
+      @index.neighbors_of(unit).each do |other|
+        wake(other)
+      end
+    end
+    # The same list, because others use it, too
+    @units.replace(@units.reject { |unit| unit[:removed] })
+    @index.items_changed
+    @jam_avoider&.forget_removed
+  end
+
   # Where units are held up on their way, see JamAvoider
   def jams
     @avoids_jams && @jam_avoider ? @jam_avoider.jams : []
@@ -509,6 +526,8 @@ class Swarm
   # A new target needs the ways of all units at once. Seeing what is around them
   # takes most of the time for that, so they do it beforehand, in turns.
   def prepare_for_new_target
+    return if @units.empty?
+
     graph = @map.graph_for(UNIT_RADIUS)
     UNITS_PREPARING_AT_ONCE.times do |offset|
       graph.visible_points(@units[((@ticks * UNITS_PREPARING_AT_ONCE) + offset) % @units.size])
