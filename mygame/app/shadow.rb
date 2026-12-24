@@ -78,6 +78,16 @@ class Shadow
         top_share)
   end
 
+  # The direction in degrees that leads away from the edge of the shadow at that
+  # place, to where it is lighter. Nil where it is equally dark all around.
+  def direction_away(x, y)
+    away_x = darkness_at(x - CELL_SIZE, y) - darkness_at(x + CELL_SIZE, y)
+    away_y = darkness_at(x, y - CELL_SIZE) - darkness_at(x, y + CELL_SIZE)
+    return if away_x.zero? && away_y.zero?
+
+    Math.atan2(away_y, away_x) * 180 / Math::PI
+  end
+
   # Which share of the city it has reached
   def progress
     @reached_at.size / (@columns * @rows)

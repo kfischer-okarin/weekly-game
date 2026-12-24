@@ -12,7 +12,8 @@ class Escape
   CHECK_INTERVAL = 4
 
   attr_reader :city, :swarm, :shadow, :exit_zone, :start, :escaped, :ticks
-  # Where units died: x, y, the :tick and an :angle to make them look different
+  # Where units died: x, y, the :tick, the :angle in degrees away from the edge of
+  # the shadow, and a :size around 1 to make them look different
   attr_reader :blots
 
   # city is a Hash with :width, :height and :seed, see CityGenerator
@@ -82,9 +83,14 @@ class Escape
     saved = due.select { |unit| Geometry.inside_rect?({ x: unit[:x], y: unit[:y], w: 0, h: 0 }, @exit_zone) }
     caught = (due - saved).select { |unit| @shadow.deadly_at?(unit[:x], unit[:y]) }
     @escaped += saved.size
-    caught.each do |unit|
-      @blots << { x: unit[:x], y: unit[:y], tick: @ticks, angle: rand(360) }
-    end
+    @blots.concat(caught.map { |unit| blot_of(unit) })
     @swarm.remove(saved + caught)
+  end
+
+  def blot_of(unit)
+    {
+      x: unit[:x], y: unit[:y], tick: @ticks,
+      angle: @shadow.direction_away(unit[:x], unit[:y]) || rand(360), size: 0.8 + (rand * 0.5)
+    }
   end
 end

@@ -40,6 +40,8 @@ describe Escape do
 
     assert.equal! game.lost, lost_before + 1
     assert.equal! game.blots.last.slice(:x, :y), { x: 20, y: 600 }
+    # The shadow comes from the left there
+    assert.true! game.blots.last[:angle].abs < 90, "splashes toward #{game.blots.last[:angle]}"
     assert.false!(game.swarm.units.any? { |other| other.equal?(unit) })
   end
 

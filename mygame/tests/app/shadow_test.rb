@@ -60,6 +60,16 @@ describe Shadow do
     assert.false! outline.call(1) == outline.call(2)
   end
 
+  test 'knows which direction leads away from its edge' do
+    from_left = spread(shadow_from_left, 150)
+    from_right = Shadow.new(bounds: bounds, buildings: [], sources: [{ x: 959, y: 0, w: 1, h: 640 }], seed: 1)
+    spread(from_right, 150)
+
+    assert.true! from_left.direction_away(60, 320).abs < 60, "#{from_left.direction_away(60, 320)} from the left"
+    assert.true! from_right.direction_away(900, 320).abs > 120, "#{from_right.direction_away(900, 320)} from the right"
+    assert.equal! from_left.direction_away(900, 320), nil
+  end
+
   test 'tells which cells got darker' do
     shadow = shadow_from_left
     changes = {}
