@@ -1,9 +1,9 @@
 # Shows a part of a world bigger than the screen, and scrolls smoothly when the
-# mouse is near an edge of the screen.
+# mouse is near an edge of the screen, or with keys.
 class Camera
   # How close to the edge of the screen the mouse starts to scroll, in pixels
   EDGE_SIZE = 90
-  # In pixels per tick, with the mouse right at the edge
+  # In pixels per tick, with the mouse right at the edge or a key held down
   MAX_SCROLL_SPEED = 14
   # Which share of the difference to the wanted speed it changes per tick
   SMOOTHNESS = 0.1
@@ -24,13 +24,16 @@ class Camera
     stay_in_world
   end
 
-  def tick(mouse)
+  # key_direction is where the held keys lead, with a length of 1, or nil. Keys
+  # win over the mouse, which may just happen to be at an edge.
+  def tick(mouse, key_direction = nil)
     # Until it moves for the first time, the mouse seems to be in a corner
     @first_mouse_position ||= [mouse.x, mouse.y]
     @mouse_moved ||= @first_mouse_position != [mouse.x, mouse.y]
 
-    @speed_x += (wanted_speed(mouse, mouse.x, @screen[:w]) - @speed_x) * SMOOTHNESS
-    @speed_y += (wanted_speed(mouse, mouse.y, @screen[:h]) - @speed_y) * SMOOTHNESS
+    wanted_x, wanted_y = key_direction ? key_speeds(key_direction) : mouse_speeds(mouse)
+    @speed_x += (wanted_x - @speed_x) * SMOOTHNESS
+    @speed_y += (wanted_y - @speed_y) * SMOOTHNESS
     @x += @speed_x / @zoom
     @y += @speed_y / @zoom
     stay_in_world
@@ -67,10 +70,18 @@ class Camera
 
   private
 
-  # Faster the closer the mouse is to the edge
-  def wanted_speed(mouse, position, size)
-    return 0 unless @mouse_moved && mouse.has_focus
+  def key_speeds(direction)
+    [direction.x * MAX_SCROLL_SPEED, direction.y * MAX_SCROLL_SPEED]
+  end
 
+  def mouse_speeds(mouse)
+    return [0, 0] unless @mouse_moved && mouse.has_focus
+
+    [edge_speed(mouse.x, @screen[:w]), edge_speed(mouse.y, @screen[:h])]
+  end
+
+  # Faster the closer the mouse is to the edge
+  def edge_speed(position, size)
     if position < EDGE_SIZE
       -MAX_SCROLL_SPEED * closeness(position)
     elsif position > size - EDGE_SIZE

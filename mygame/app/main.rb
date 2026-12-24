@@ -16,7 +16,8 @@ def tick(args)
 
   $debug_menu.tick(args.inputs.keyboard)
   mouse = args.inputs.mouse
-  $camera.tick(mouse)
+  # Arrow keys and WASD
+  $camera.tick(mouse, args.inputs.keyboard.directional_vector)
   $game.swarm.move_to($camera.to_world(mouse)) if mouse.click && !$game.over?
 
   $game.swarm.avoids_jams = $debug_menu.on?(:avoid_jams)
@@ -150,7 +151,8 @@ end
 
 def score_primitives
   score = "In the city #{$game.swarm.units.size}    Escaped #{$game.escaped}    Lost #{$game.lost}"
-  help = 'Click to lead them to the exit in the top right. Move the mouse to an edge to scroll. R starts again.'
+  help = 'Click to lead them to the exit in the top right. ' \
+         'Scroll with the mouse at an edge, arrow keys or WASD. R starts again.'
   [
     dark_box(420, 676, 440, 36, 150), label(640, 694, score, 22),
     dark_box(0, 0, 1280, 32, 150), label(640, 16, help, 18)

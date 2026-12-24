@@ -71,6 +71,16 @@ describe Camera do
     assert.equal! [camera.x, camera.y], [5000, 3000]
   end
 
+  test 'scrolls where the keys lead, even with the mouse at another edge' do
+    camera.tick(mouse_at(640, 360))
+    30.times do
+      camera.tick(mouse_at(0, 360), { x: 1, y: 0 })
+    end
+
+    assert.true! camera.x > 5200, "x is #{camera.x}"
+    assert.equal! camera.y, 3000
+  end
+
   test 'does not scroll while the mouse is outside of the window' do
     tick_with(mouse_at(1279, 360, false), 30)
 
