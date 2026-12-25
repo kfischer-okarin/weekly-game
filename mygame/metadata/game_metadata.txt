@@ -5,3 +5,6 @@ gameid=mygame
 gametitle=My Game
 version=0.1
 icon=metadata/icon.png
+
+# Not packaged by dragonruby-publish: notes for development and tests
+ignore_directories=dev,tests
