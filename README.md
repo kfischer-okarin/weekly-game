@@ -44,7 +44,9 @@ engine through `mygame/user_cvars.txt`, which DragonRuby reads after `metadata/c
 DragonRuby 7.24), and removes that file again once the game runs.
 
 Each folder can have one instance. At most three may run at once, counting all folders whose `scripts/game` started one;
-set the environment variable `GAME_MAX_INSTANCES` to change that. Games you start yourself do not count.
+set the environment variable `GAME_MAX_INSTANCES` to change that. An instance that uses more than 2048 MB of memory gets
+stopped, and the next command says so; `GAME_MAX_MEMORY_MB` changes that limit. Games you start yourself do not count and
+are not watched.
 
 To use a game you started yourself, put `--attach` before the command, e.g. `scripts/game --attach screenshot bug/01`.
 Every command except `start` and `stop` works that way. Add `--port N` when that game listens on another port.

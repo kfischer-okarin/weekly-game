@@ -20,6 +20,9 @@ CONFIGURED_PORT="${CONFIGURED_PORT:-9001}"
 SLOT_DIR="/tmp/dragonruby-game-instances-$(id -u)"
 SLOT_FILE=""
 MAX_INSTANCES="${GAME_MAX_INSTANCES:-3}"
+MAX_MEMORY_MB="${GAME_MAX_MEMORY_MB:-2048}"
+# Written by watch_memory when it stops the instance
+STOP_REASON_FILE="$STATE_DIR/instance.stop-reason"
 REQUESTED_PORT=""
 PORT=""
 EVAL_URL=""
@@ -96,6 +99,8 @@ Usage: scripts/game [--attach] [--port N] <command>
 Settings (environment variables):
   GAME_MAX_INSTANCES          How many instances may run at once, counting all folders whose
                               scripts/game started one (default 3)
+  GAME_MAX_MEMORY_MB          An instance that uses more memory than this gets stopped
+                              (default 2048); read by start
 USAGE
   exit 2
 }
@@ -116,6 +121,7 @@ start() {
   fi
 
   require_positive_number GAME_MAX_INSTANCES "$MAX_INSTANCES"
+  require_positive_number GAME_MAX_MEMORY_MB "$MAX_MEMORY_MB"
   claim_slot
   [ -n "$REQUESTED_PORT" ] || use_unused_port
   local port_owner
@@ -139,6 +145,7 @@ start() {
   mkdir -p "$STATE_DIR"
   echo "$PORT" >"$PORT_FILE"
   error_log_stamp >"$ERROR_STAMP_FILE"
+  rm -f "$STOP_REASON_FILE"
   local frontmost_app
   frontmost_app="$(frontmost_app_name)"
   local video_env=()
@@ -147,9 +154,11 @@ start() {
   nohup env SDL_AUDIODRIVER=dummy ${video_env[@]+"${video_env[@]}"} ./dragonruby mygame >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
   echo "$! $ROOT" >"$SLOT_FILE"
+  watch_memory $! </dev/null >/dev/null 2>&1 &
 
   for _ in $(seq 1 60); do
     if ! instance_alive; then
+      fail_when_stopped_by_watcher
       echo "Instance exited during startup. Log tail:" >&2
       tail -20 "$LOG_FILE" >&2
       rm -f "$PID_FILE"
@@ -381,6 +390,7 @@ run_input() {
   local done_tick
   done_tick="$(eval_ruby "$ruby")"
   if ! [[ "$done_tick" =~ ^[0-9]+$ ]]; then
+    require_instance
     echo "$done_tick" >&2
     exit 2
   fi
@@ -388,6 +398,7 @@ run_input() {
   local timeout_seconds=$((10 + ticks / 30))
   local deadline=$((SECONDS + timeout_seconds))
   until [ "$(eval_ruby "Kernel.tick_count >= $done_tick")" = "true" ]; do
+    require_instance
     fail_on_error_during_input "$error_stamp_before"
     if [ $SECONDS -ge $deadline ]; then
       echo "The input did not finish within ${timeout_seconds}s (tick $(eval_ruby 'Kernel.tick_count'), expected $done_tick)." >&2
@@ -426,6 +437,7 @@ wait_until() {
   local deadline=$((SECONDS + timeout_seconds))
   local result
   while [ $SECONDS -lt $deadline ]; do
+    require_instance
     result="$(eval_ruby "($expression) ? true : false")"
     if [ "$result" = "true" ]; then
       echo "Condition met at tick $(eval_ruby 'Kernel.tick_count')."
@@ -541,9 +553,16 @@ require_instance() {
     exit 1
   fi
   if ! instance_alive; then
+    fail_when_stopped_by_watcher
     echo "No instance started by this script is running. Run: scripts/game start" >&2
     exit 1
   fi
+}
+
+fail_when_stopped_by_watcher() {
+  [ -s "$STOP_REASON_FILE" ] || return 0
+  cat "$STOP_REASON_FILE" >&2
+  exit 1
 }
 
 refuse_when_attached() {
@@ -602,6 +621,21 @@ slot_in_use() {
   local pid=""
   [ -f "$1" ] && read -r pid _ <"$1"
   [ -n "$pid" ] && ps -o command= -p "$pid" 2>/dev/null | grep -q 'dragonruby\|scripts/game'
+}
+
+# Runs in the background for as long as the instance does. A game stuck in a loop
+# does not react to a normal kill.
+watch_memory() {
+  local pid="$1" kilobytes
+  while kilobytes="$(ps -o rss= -p "$pid")"; do
+    if [ $((kilobytes / 1024)) -gt "$MAX_MEMORY_MB" ]; then
+      echo "The instance (PID $pid) was stopped because it used $((kilobytes / 1024)) MB of memory." \
+        "The limit is $MAX_MEMORY_MB MB (GAME_MAX_MEMORY_MB)." >"$STOP_REASON_FILE"
+      kill -9 "$pid"
+      return 0
+    fi
+    sleep 0.25
+  done
 }
 
 frontmost_app_name() {
