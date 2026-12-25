@@ -60,7 +60,9 @@ DragonRuby runs mruby with `RUBY_VERSION` 3.0, and `.rubocop.yml` targets that. 
 
 - Works: endless methods (but not with `yield`), `...` forwarding (also after leading arguments), `_1` and `it` block parameters, beginless ranges, `Hash#except`/`#slice`/`#transform_values`, `Array#filter_map`, `Enumerable#tally`, `clamp(min, max)`, `String#delete_prefix`, `Array#to_h` with a block
 - Syntax errors: anonymous `&`/`*`/`**` forwarding, `{ x: }` hash shorthand, all pattern matching (`case/in`, `=>`, `x in Pattern`)
-- Missing: `Array#intersect?`, `Array#sort_by!`, `Range#step`, `Hash#sum`, `Integer#digits`, `clamp(range)`, `rand(range)`, `Data`, `Struct.new(keyword_init: true)`
+- Missing: `Array#intersect?`, `Array#sort_by!`, `Range#step`, `Hash#sum`, `Integer#digits`, `clamp(range)`, `rand(range)`, `Data`, `Regexp`, `Struct.new(keyword_init: true)`
+- Take no count: `max(n)`, `max_by(n)`, `min_by(n)` (use `sort_by` with `first(n)`), `Array#shift(n)` and `Array#pop(n)` (use `slice!(start, length)`)
+- Raises: `super` in a method from `define_singleton_method`; it works in `def object.name`
 - Wrong without an error: `Integer#/` returns a Float (`7 / 2` is `3.5`, use `idiv`); `Hash#to_h` ignores its block and returns the hash unchanged; `send(name, *args, **{})` passes the empty hash as an extra positional argument; a keyword argument's default cannot use an earlier keyword argument (`def m(a:, b: a)` calls a method `a`); `module_function` without arguments does nothing (use `extend self`)
 
 ## Names the engine already uses
