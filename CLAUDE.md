@@ -38,6 +38,10 @@ scripts/game stop
 - Wait on game state with `wait-until`, never with `sleep`.
 - A game can define a top-level `GameCli` module with `self.state` (a Hash added to `state`) and `self.setup(name)` (named starting points for `reset`). See README.md.
 
+## Entry point
+
+Define `tick`, `reset` and the other engine hooks inside `module Main`, not as top-level methods, which would land on `Object`. Methods in `Main` take no `args` parameter and call `args`, `inputs`, `outputs`, `state`, `events` and `audio` directly. See "`Main` Scoping" in `docs/api/runtime.md`.
+
 ## Testing
 
 `mygame/tests.rb` loads every file under `mygame/tests/` except `test_helper.rb`. Test files start with `require 'tests/test_helper'`.
