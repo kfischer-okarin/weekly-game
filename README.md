@@ -17,6 +17,22 @@
    to keep anything make sure that you backup those files first
 2. Copy the new version of the DragonRuby engine into your game repository (don't forget the hidden `.dragonruby` folder)
 
+## How to work on several things at once
+Git worktrees keep changes apart from the game you have open, and from each other:
+
+```sh
+git worktree add worktrees/better-camera -b better-camera
+cd worktrees/better-camera
+scripts/game start --headless   # and ./run-tests, bundle exec rubocop, ... as usual
+```
+
+`/worktrees` is ignored by git. A worktree needs no copy of the engine: `scripts/game` and `./run-tests` use the one in the
+main checkout. To play the game from a worktree yourself, run `./dragonruby worktrees/better-camera/mygame` there.
+Each worktree can have its own instance from `scripts/game`, with its own port, errors and screenshots.
+
+When the branch is merged, remove its folder with `git worktree remove worktrees/better-camera`.
+`git clean -f -x -d` keeps worktrees, but with a second `-f` it deletes them.
+
 ## How to drive the running game from the shell
 `scripts/game` starts its own instance of the game and controls it through the development web server. Run it without
 arguments for the full list of commands.

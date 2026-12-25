@@ -29,6 +29,7 @@ mygame/shaders/*.msl
 mygame/shaders/*.spv
 
 # Others
+/worktrees
 /.dragonruby-files
 .DS_Store
 /vendor

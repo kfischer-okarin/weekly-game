@@ -131,6 +131,8 @@ start() {
     return 0
   fi
 
+  local engine_folder
+  engine_folder="$("$SCRIPT_DIR/engine-folder")"
   require_positive_number GAME_MAX_INSTANCES "$MAX_INSTANCES"
   require_positive_number GAME_MAX_MEMORY_MB "$MAX_MEMORY_MB"
   claim_slot
@@ -161,8 +163,8 @@ start() {
   frontmost_app="$(frontmost_app_name)"
   local video_env=()
   $headless && video_env=(SDL_VIDEODRIVER=dummy)
-  cd "$ROOT"
-  nohup env SDL_AUDIODRIVER=dummy ${video_env[@]+"${video_env[@]}"} ./dragonruby mygame >"$LOG_FILE" 2>&1 &
+  cd "$engine_folder"
+  nohup env SDL_AUDIODRIVER=dummy ${video_env[@]+"${video_env[@]}"} ./dragonruby "$ROOT/mygame" >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
   echo "$! $ROOT" >"$SLOT_FILE"
   watch_memory $! </dev/null >/dev/null 2>&1 &
@@ -505,17 +507,22 @@ screenshot() {
   [ $# -eq 1 ] || usage
   require_instance
   local relative_path="tmp/game/screenshots/$1.png"
-  mkdir -p "$(dirname "$ROOT/mygame/$relative_path")"
-  rm -f "$ROOT/mygame/$relative_path"
+  # With --attach, the game can run from another checkout than this script
+  local written png="$ROOT/mygame/$relative_path"
+  written="$(eval_ruby '$gtk.get_game_dir')/$relative_path"
+  mkdir -p "$(dirname "$png")" "$(dirname "$written")"
+  rm -f "$png" "$written"
   eval_ruby "\$outputs.screenshots << { x: 0, y: 0, w: \$args.grid.w, h: \$args.grid.h, path: '$relative_path', r: 0, g: 0, b: 0, a: 255 }" >/dev/null
   for _ in $(seq 1 50); do
-    if [ -s "$ROOT/mygame/$relative_path" ]; then
-      echo "$ROOT/mygame/$relative_path"
+    # A complete PNG ends with an IEND chunk
+    if [ -f "$written" ] && tail -c 8 "$written" | LC_ALL=C grep -aq IEND; then
+      [ "$written" -ef "$png" ] || mv "$written" "$png"
+      echo "$png"
       return 0
     fi
     sleep 0.1
   done
-  echo "Screenshot was not written: $ROOT/mygame/$relative_path" >&2
+  echo "Screenshot was not written: $written" >&2
   exit 1
 }
 

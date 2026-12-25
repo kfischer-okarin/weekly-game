@@ -1,7 +1,10 @@
 #!/bin/sh
 
 test_file=${1:-tests.rb}
-log_file=logs/tests.log
+cd "$(dirname "$0")" || exit 1
+root=$(pwd)
+log_file=$root/logs/tests.log
+engine_folder=$(scripts/engine-folder) || exit 1
 
 # Shaders need a GPU renderer, which the headless dummy video driver cannot provide
 if grep -q '^shaders=true' mygame/metadata/game_metadata.txt 2>/dev/null; then
@@ -12,7 +15,7 @@ fi
 
 echo "Running tests in $test_file..."
 mkdir -p logs
-SDL_AUDIODRIVER=dummy ./dragonruby mygame --test "$test_file" | tee "$log_file"
+(cd "$engine_folder" && SDL_AUDIODRIVER=dummy ./dragonruby "$root/mygame" --test "$test_file") | tee "$log_file"
 
 # DragonRuby always exits with 0, even when tests fail or the test files
 # do not load, so the result has to come from the log

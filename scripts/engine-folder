@@ -1,0 +1,19 @@
+#!/bin/sh
+# Prints the folder with the DragonRuby engine for this checkout. The engine is
+# not in git, so a worktree uses the one in the main checkout.
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -x "$root/dragonruby" ]; then
+  echo "$root"
+  exit 0
+fi
+
+# Git lists the main checkout first
+main_checkout="$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+if [ -n "$main_checkout" ] && [ -x "$main_checkout/dragonruby" ]; then
+  echo "$main_checkout"
+  exit 0
+fi
+
+echo "No DragonRuby engine in $root${main_checkout:+ or $main_checkout}. Copy it there, see README.md." >&2
+exit 1

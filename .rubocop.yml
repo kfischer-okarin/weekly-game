@@ -12,6 +12,8 @@ AllCops:
     - docs/**/*
     - mygame-template/**/*
     - samples/**/*
+    # Other branches, linted from inside their worktree
+    - worktrees/**/*
 
 # --- Personal preferences ---
 Layout/LineLength:
