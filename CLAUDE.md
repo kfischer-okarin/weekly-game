@@ -21,7 +21,10 @@ With `shaders=true` in `mygame/metadata/game_metadata.txt` the engine needs a GP
 
 ## Driving the running game
 
-`scripts/game` starts its own instance of the game in the background and controls it through DragonRuby's development web server. Run it without arguments for all commands.
+`scripts/game` controls a running game through DragonRuby's development web server. Run it without arguments for all commands. There are two ways to use it:
+
+- **Your own instance**, for trying out and checking your work: `scripts/game start --headless`, then commands without `--attach`.
+- **The user's open game**, for working together: `scripts/game --attach <command>`. This is how you show the user something inside the game they are looking at: move the camera or the mouse there, set up a situation, press keys. It uses the game on `webserver.port` from `mygame/metadata/cvars.txt` (9001). Use it when the user wants to see something or asks about what is on their screen, not for your own checks. `reset` restarts their game, so ask before using it, unless they asked for that.
 
 ```sh
 scripts/game start --headless   # without --headless the game gets a window; games with shaders cannot run headless
@@ -35,7 +38,6 @@ scripts/game reset [setup]      # restarts from tick 0, then runs GameCli.setup(
 scripts/game stop
 ```
 
-- It only touches the instance it started. `--attach` before a command uses whatever game listens on the port instead; that is usually the user's own session, so only use it when the user asks.
 - `start` picks a random unused port from 9100 to 9199, and later commands find it, so `--port` is not needed.
 - Each folder has at most one instance, and at most three run at once on this machine. When `start` refuses because of that, stop one you started; do not raise the limit yourself.
 - An instance that uses more than 2048 MB of memory gets stopped, and the next command says so. Find out why it grew before starting it again.

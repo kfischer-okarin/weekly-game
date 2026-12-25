@@ -67,13 +67,24 @@ main() {
 usage() {
   cat >&2 <<'USAGE'
 Usage: scripts/game [--attach] [--port N] <command>
-  --attach                    Use whatever game listens on the port, e.g. one you started
-                              yourself, instead of the instance this script started
+
+Two ways to use it:
+  scripts/game <command>            Its own instance, for trying things out: start one first, with a
+                                    window or --headless. Each folder has at most one.
+  scripts/game --attach <command>   The game a person has open, started with ./dragonruby, to show
+                                    them something in it or look at it together. Every command
+                                    except start and stop works; reset restarts their game.
+
+Options:
+  --attach                    Use the game that listens on webserver.port from
+                              mygame/metadata/cvars.txt (9001 when it is not set there)
   --port N                    With start, launch the instance on port N instead of a random unused
                               one from 9100 to 9199. Later commands find the port themselves.
-                              With --attach, the port the game you started listens on, if it is not
-                              webserver.port from mygame/metadata/cvars.txt
-  start [--headless]         Launch an instance owned by this script and wait until it ticks
+                              With --attach, the port of the open game, if it is another one
+
+Commands:
+  start [--headless]          Launch an instance owned by this script and wait until it ticks; it
+                              gets a window unless --headless is given
   doctor                      Check the instance is ours, alive, answering, and error-free
   press-key [--hold TICKS] <key>...
                               Press keyboard keys in order through the engine's input path, each
@@ -549,7 +560,7 @@ stop() {
 require_instance() {
   if $ATTACH; then
     [ -n "$(port_owner)" ] && return 0
-    echo "No game listens on port $PORT." >&2
+    echo "No game listens on port $PORT. Somebody has to open it first, with ./dragonruby." >&2
     exit 1
   fi
   if ! instance_alive; then

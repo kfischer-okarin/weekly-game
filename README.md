@@ -48,8 +48,11 @@ set the environment variable `GAME_MAX_INSTANCES` to change that. An instance th
 stopped, and the next command says so; `GAME_MAX_MEMORY_MB` changes that limit. Games you start yourself do not count and
 are not watched.
 
-To use a game you started yourself, put `--attach` before the command, e.g. `scripts/game --attach screenshot bug/01`.
-Every command except `start` and `stop` works that way. Add `--port N` when that game listens on another port.
+### Working together in your open game
+Start the game as usual with `./dragonruby`, and Claude Code can show you things in it: with `--attach` before a command,
+`scripts/game` uses that game instead of its own instance, e.g. `scripts/game --attach click 640,360` or
+`scripts/game --attach screenshot bug/01`. Every command except `start` and `stop` works that way. It looks for the game
+on `webserver.port`; add `--port N` when yours listens on another port.
 
 It needs `curl`, `jq`, `lsof` and `python3`.
 
