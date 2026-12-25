@@ -42,7 +42,7 @@ scripts/game stop
 
 ## Entry point
 
-Define `tick`, `reset` and the other engine hooks inside `module Main`, not as top-level methods, which would land on `Object`. Methods in `Main` take no `args` parameter and call `args`, `inputs`, `outputs`, `state`, `events` and `audio` directly. See "`Main` Scoping" in `docs/api/runtime.md`.
+Define `tick`, `reset` and the other engine hooks inside `module Main`, not as top-level methods, which would land on `Object`. Methods in `Main` take no `args` parameter and call `args`, `inputs`, `outputs`, `state`, `events` and `audio` directly. Array primitives such as `[640, 500, 'Hello']` raise there (checked in 7.24), so use Hashes. See "`Main` Scoping" in `docs/api/runtime.md`.
 
 ## Testing
 
