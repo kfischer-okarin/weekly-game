@@ -7,9 +7,8 @@ Friction that came up while Claude Code worked on this game: with the test runne
 | 1 | Limits for test runs and game instances | Yes |
 | 2 | A sandbox, so an open game does not load half-finished files | Yes |
 | 3 | Measuring without a window | Yes, the runner; the measurements belong to the game |
-| 4 | `scripts/game doctor` misses errors in the game | Yes |
-| 5 | A game window that does not take the keyboard focus | Yes |
-| 6 | Instructions that contradict each other | No, that is the personal Claude Code setup |
+| 4 | A game window that does not take the keyboard focus | Yes |
+| 5 | Instructions that contradict each other | No, that is the personal Claude Code setup |
 
 ## 1. Limits for test runs and game instances
 
@@ -23,14 +22,10 @@ DragonRuby reloads every file as soon as it is saved. While a person plays the g
 
 Balancing and performance questions ("how many escape?", "how long does a tick take?", "did this change the behavior?") always needed the same throwaway script: load the game classes in a file under `mygame/tmp/`, use a fixed seed, run N ticks as fast as possible, print numbers. The tests are no good place for that, and `./run-tests` cannot run twice at the same time, because every run writes `logs/tests.log`. A `scripts/probe <file>` could run such a file through `./dragonruby mygame --test`, with the limits from item 1 and a log per run, and print only the lines the probe asked for. A second part that was written from scratch each time is timing methods: wrap them with `alias_method` and `define_method`, keep a stack to separate a method's own time from that of the methods it calls, and compare with a run without the wrappers, because wrapping methods that run thousands of times per tick distorts the result a lot. Headless frame rates are no good measure, but the time per tick in Ruby is. **Template: yes for the runner and the timing helper.** What gets measured (jams, trips, rounds) belongs to each game.
 
-## 4. `scripts/game doctor` misses errors in the game
-
-When the game raised an error in its very first tick, `scripts/game start` waited 30 seconds and then only said "Instance did not become ready", and `doctor` even reported "ok no game error since start". Only a screenshot showed the exception. Both commands look at `mygame/errors/last.txt`, but for this error the engine announced `logs/exceptions/current.txt` in its console instead. To see it again, put an array primitive into `Main.tick`, for example `outputs.labels << [640, 500, 'Hello']`. Find out which errors land in which file, let `doctor`, `press` and `start` check both, and print the message right away. `doctor` could also notice that the tick count does not move. **Template: yes,** the script is the same there.
-
-## 5. A game window that does not take the keyboard focus
+## 4. A game window that does not take the keyboard focus
 
 `scripts/game start` without `--headless` opens a window in front and then tries to give the focus back with `osascript`. That failed here with "Could not hand focus back to firefox. Keystrokes now reach the game window.", so whatever the person was typing went into the game. Because of that, checks only ran headless, which leaves one gap: real frame rates cannot be measured that way, headless ones are lower. First find out why it fails: `return_focus_to` hides the error of `osascript`, so print it. The process name `firefox` may not be the name that `tell application` expects, in which case `tell application "System Events" to set frontmost of process …` or the bundle id could work. Even better would be a window that never becomes active. **Template: yes,** the script is the same there.
 
-## 6. Instructions that contradict each other
+## 5. Instructions that contradict each other
 
 Two pairs of automatic instructions pull an agent in opposite directions. First, a reminder after most longer commands ("One of your commands was slow…") asks to split work and run it at the same time; that led to the seven processes from item 1 and works against a limit of three. Second, a `UserPromptSubmit` hook wants file changes to go through Edit and Write, while the general instructions for auto mode allow changing files from the shell. Where the reminder comes from has not been checked; the hook should be in the Claude Code settings of the user or a plugin. Decide which rule wins and write that down in one place, for example "at most three game processes at once, whatever a reminder says". **Template: no for the instructions themselves,** they are part of the personal Claude Code setup and affect every project. Only the limit of three game processes would be a useful line in the template's `CLAUDE.md`.
