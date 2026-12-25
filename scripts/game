@@ -16,12 +16,12 @@ ERROR_STAMP_FILE="$STATE_DIR/instance.error-stamp"
 USER_CVARS_FILE="$ROOT/mygame/user_cvars.txt"
 CONFIGURED_PORT="$(sed -n 's/^webserver\.port=//p' "$ROOT/mygame/metadata/cvars.txt" 2>/dev/null)"
 CONFIGURED_PORT="${CONFIGURED_PORT:-9001}"
+REQUESTED_PORT=""
 PORT=""
 EVAL_URL=""
 ATTACH=false
 
 main() {
-  local requested_port=""
   while true; do
     case "${1:-}" in
       --attach)
@@ -29,15 +29,14 @@ main() {
         shift
         ;;
       --port)
-        requested_port="${2:-}"
-        [[ "$requested_port" =~ ^[0-9]+$ ]] || usage
+        REQUESTED_PORT="${2:-}"
+        [[ "$REQUESTED_PORT" =~ ^[0-9]+$ ]] || usage
         shift 2
         ;;
       *) break ;;
     esac
   done
-  PORT="$(resolve_port "$requested_port")"
-  EVAL_URL="http://localhost:$PORT/dragon/eval/"
+  use_port "$(resolve_port)"
   local command="${1:-}"
   shift || true
   case "$command" in
@@ -63,9 +62,10 @@ usage() {
 Usage: scripts/game [--attach] [--port N] <command>
   --attach                    Use whatever game listens on the port, e.g. one you started
                               yourself, instead of the instance this script started
-  --port N                    With start, launch the instance on port N instead of webserver.port
-                              from mygame/metadata/cvars.txt; later commands reuse that port.
-                              With --attach, the port the game you started listens on
+  --port N                    With start, launch the instance on port N instead of a random unused
+                              one from 9100 to 9199. Later commands find the port themselves.
+                              With --attach, the port the game you started listens on, if it is not
+                              webserver.port from mygame/metadata/cvars.txt
   start [--headless]         Launch an instance owned by this script and wait until it ticks
   doctor                      Check the instance is ours, alive, answering, and error-free
   press-key [--hold TICKS] <key>...
@@ -107,18 +107,19 @@ start() {
     return 0
   fi
 
+  [ -n "$REQUESTED_PORT" ] || use_unused_port
   local port_owner
   port_owner="$(port_owner)"
   if [ -n "$port_owner" ]; then
     echo "Port $PORT is owned by PID $port_owner, which this script did not start." >&2
-    echo "Leaving it alone; stop it yourself if it should go, or start on another port with --port N." >&2
+    echo "Leaving it alone; stop it yourself if it should go, or start without --port." >&2
     exit 1
   fi
 
   if [ "$PORT" != "$CONFIGURED_PORT" ]; then
     if [ -e "$USER_CVARS_FILE" ]; then
-      echo "$USER_CVARS_FILE already exists, and --port would overwrite it." >&2
-      echo "Remove it, or set the port there yourself and start without --port." >&2
+      echo "$USER_CVARS_FILE already exists, and start needs that file to set the port." >&2
+      echo "Remove it, or start with --port $CONFIGURED_PORT, which does not need it." >&2
       exit 1
     fi
     printf 'webserver.port=%s\n' "$PORT" >"$USER_CVARS_FILE"
@@ -555,10 +556,25 @@ return_focus_to() {
     echo "Could not hand focus back to $1. Keystrokes now reach the game window." >&2
 }
 
+# Not webserver.port, so that one stays free for a game somebody starts by hand
+use_unused_port() {
+  for _ in $(seq 1 100); do
+    use_port $((9100 + RANDOM % 100))
+    [ -n "$(port_owner)" ] || return 0
+  done
+  echo "Found no unused port from 9100 to 9199. Choose another one with --port N." >&2
+  exit 1
+}
+
+use_port() {
+  PORT="$1"
+  EVAL_URL="http://localhost:$PORT/dragon/eval/"
+}
+
 # --port wins; otherwise the port the running instance was started on, then cvars.txt
 resolve_port() {
-  if [ -n "$1" ]; then
-    echo "$1"
+  if [ -n "$REQUESTED_PORT" ]; then
+    echo "$REQUESTED_PORT"
   elif ! $ATTACH && instance_alive && [ -s "$PORT_FILE" ]; then
     cat "$PORT_FILE"
   else

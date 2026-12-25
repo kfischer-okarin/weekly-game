@@ -36,7 +36,7 @@ scripts/game stop
 ```
 
 - It only touches the instance it started. `--attach` before a command uses whatever game listens on the port instead; that is usually the user's own session, so only use it when the user asks.
-- When `start` says the port is taken by a process it did not start, start on a free port with `scripts/game --port N start`; later commands reuse that port.
+- `start` picks a random unused port from 9100 to 9199, and later commands find it, so `--port` is not needed.
 - Wait on game state with `wait-until`, never with `sleep`.
 - `press-key`, `press-button` and `click` take `--hold TICKS` first, e.g. `press-key --hold 30 left_arrow`. An unknown key or button name lists all known ones.
 - The mouse stays where `click` and `move-mouse` leave it, so a game that reacts to the mouse position keeps reacting until it is moved away.
