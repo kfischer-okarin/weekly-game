@@ -45,6 +45,8 @@ main() {
     doctor) doctor ;;
     press-key) press_key "$@" ;;
     press-button) press_button "$@" ;;
+    click) click "$@" ;;
+    move-mouse) move_mouse "$@" ;;
     state) state ;;
     wait-until) wait_until "$@" ;;
     reset) reset "$@" ;;
@@ -74,6 +76,11 @@ Usage: scripts/game [--attach] [--port N] <command>
   press-button [--player N] [--hold TICKS] <button>...
                               The same for controller buttons, e.g. up down left right a b x y
                               l1 r1 start select l1+a
+  click [--button left|middle|right] [--hold TICKS] <x,y>...
+                              Move the mouse to each point in order and click there, in game
+                              coordinates (origin bottom left), e.g. 640,360
+  move-mouse <x,y>...         Move the mouse to each point in order, one per tick. It stays at the
+                              last one, unless the real mouse moves over the game's window
   state                       Print the tick and whatever GameCli.state returns
   wait-until <ruby> [secs]    Poll a Ruby expression until it is truthy (default 60s)
   reset [setup]               Restart the game from tick 0, then run GameCli.setup(:setup)
@@ -265,12 +272,8 @@ run_presses() {
   for names in "$@"; do
     [[ "$names" =~ ^[a-z0-9_]+(\+[a-z0-9_]+)*$ ]] || usage
   done
-  require_instance
-  local error_stamp_before
-  error_stamp_before="$(error_log_stamp)"
 
-  local ruby
-  ruby="$(cat <<RUBY
+  run_input "Pressed $*" $(((hold + 1) * $#)) "$(cat <<RUBY
 $definitions
 steps = '$*'.split(' ').map { |step| step.split('+').map(&:to_sym) }
 unknown = steps.flatten - known
@@ -286,6 +289,83 @@ end
 t + (($hold + 1) * steps.length)
 RUBY
 )"
+}
+
+click() {
+  local button=1
+  local hold=1
+  while [[ "${1:-}" == --* ]]; do
+    case "$1 ${2:-}" in
+      "--button left") button=1 ;;
+      "--button middle") button=2 ;;
+      "--button right") button=3 ;;
+      "--hold "*)
+        hold="${2:-}"
+        [[ "$hold" =~ ^[1-9][0-9]*$ ]] || usage
+        ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  require_points "$@"
+
+  run_input "Clicked $*" $(((hold + 1) * $#)) "$(move_mouse_ruby)
+$(cat <<RUBY
+points = [$(printf '[%s],' "$@")]
+t = Kernel.tick_count + 1
+points.each_with_index do |(x, y), i|
+  down_at = t + (($hold + 1) * i)
+  \$gtk.on_tick_count(down_at) do
+    move_mouse.call(x, y)
+    \$gtk.mouse_button_pressed $button
+  end
+  \$gtk.on_tick_count(down_at + $hold) { \$gtk.mouse_button_up $button }
+end
+t + (($hold + 1) * points.length)
+RUBY
+)"
+}
+
+move_mouse() {
+  require_points "$@"
+  run_input "Moved the mouse to $*" $# "$(move_mouse_ruby)
+$(cat <<RUBY
+points = [$(printf '[%s],' "$@")]
+t = Kernel.tick_count + 1
+points.each_with_index { |(x, y), i| \$gtk.on_tick_count(t + i) { move_mouse.call(x, y) } }
+t + points.length
+RUBY
+)"
+}
+
+require_points() {
+  [ $# -gt 0 ] || usage
+  local number='-?[0-9]+(\.[0-9]+)?'
+  local point
+  for point in "$@"; do
+    [[ "$point" =~ ^$number,$number$ ]] || usage
+  done
+}
+
+# mouse_move takes window coordinates; this is the part of it after they were
+# converted. Without focus, a game may take the mouse to be outside the window.
+move_mouse_ruby() {
+  cat <<'RUBY'
+move_mouse = lambda do |x, y|
+  $gtk.window_mouse_focus_changed true
+  $gtk.__mouse_move_relative_with_untransformed_points_ x, y, 0, 0
+end
+RUBY
+}
+
+# Runs Ruby that schedules input and returns the tick when all of it is done,
+# then waits for that tick
+run_input() {
+  local description="$1" ticks="$2" ruby="$3"
+  require_instance
+  local error_stamp_before
+  error_stamp_before="$(error_log_stamp)"
+
   local done_tick
   done_tick="$(eval_ruby "$ruby")"
   if ! [[ "$done_tick" =~ ^[0-9]+$ ]]; then
@@ -293,23 +373,23 @@ RUBY
     exit 2
   fi
   # Twice as long as it takes at 60 ticks per second, plus some seconds
-  local timeout_seconds=$((10 + (hold + 1) * $# / 30))
+  local timeout_seconds=$((10 + ticks / 30))
   local deadline=$((SECONDS + timeout_seconds))
   until [ "$(eval_ruby "Kernel.tick_count >= $done_tick")" = "true" ]; do
-    fail_on_error_during_presses "$error_stamp_before"
+    fail_on_error_during_input "$error_stamp_before"
     if [ $SECONDS -ge $deadline ]; then
-      echo "The presses did not finish within ${timeout_seconds}s (tick $(eval_ruby 'Kernel.tick_count'), expected $done_tick)." >&2
+      echo "The input did not finish within ${timeout_seconds}s (tick $(eval_ruby 'Kernel.tick_count'), expected $done_tick)." >&2
       exit 1
     fi
     sleep 0.1
   done
-  fail_on_error_during_presses "$error_stamp_before"
-  echo "Pressed $* (done at tick $done_tick)."
+  fail_on_error_during_input "$error_stamp_before"
+  echo "$description (done at tick $done_tick)."
 }
 
-fail_on_error_during_presses() {
+fail_on_error_during_input() {
   [ "$(error_log_stamp)" != "$1" ] || return 0
-  echo "The game raised an error during the presses:" >&2
+  echo "The game raised an error during the input:" >&2
   show_error
   exit 1
 }

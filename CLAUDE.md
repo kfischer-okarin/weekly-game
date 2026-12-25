@@ -27,6 +27,7 @@ With `shaders=true` in `mygame/metadata/game_metadata.txt` the engine needs a GP
 scripts/game start --headless   # without --headless the game gets a window; games with shaders cannot run headless
 scripts/game press-key r w+d    # keyboard keys through the engine's input path; + presses keys together
 scripts/game press-button right a   # the same for controller buttons
+scripts/game click 640,360      # mouse, in game coordinates; move-mouse only moves it
 scripts/game state              # tick plus whatever GameCli.state returns
 scripts/game wait-until '<ruby expression>' [seconds]
 scripts/game screenshot <name>  # saves mygame/tmp/game/screenshots/<name>.png
@@ -37,7 +38,8 @@ scripts/game stop
 - It only touches the instance it started. `--attach` before a command uses whatever game listens on the port instead; that is usually the user's own session, so only use it when the user asks.
 - When `start` says the port is taken by a process it did not start, start on a free port with `scripts/game --port N start`; later commands reuse that port.
 - Wait on game state with `wait-until`, never with `sleep`.
-- `press-key` and `press-button` take `--hold TICKS` first, e.g. `press-key --hold 30 left_arrow`. An unknown name lists all known ones. There is no command for the mouse.
+- `press-key`, `press-button` and `click` take `--hold TICKS` first, e.g. `press-key --hold 30 left_arrow`. An unknown key or button name lists all known ones.
+- The mouse stays where `click` and `move-mouse` leave it, so a game that reacts to the mouse position keeps reacting until it is moved away.
 - `eval` code runs inside the engine's `GTK::Api::Kernel` module: methods defined with `def` cannot be called there, not even in the same eval, so keep helpers in globals as lambdas.
 - A game can define a top-level `GameCli` module with `self.state` (a Hash added to `state`) and `self.setup(name)` (named starting points for `reset`). See README.md.
 
