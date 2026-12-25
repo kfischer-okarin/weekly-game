@@ -43,7 +43,8 @@ main() {
   case "$command" in
     start) start "$@" ;;
     doctor) doctor ;;
-    press) press "$@" ;;
+    press-key) press_key "$@" ;;
+    press-button) press_button "$@" ;;
     state) state ;;
     wait-until) wait_until "$@" ;;
     reset) reset "$@" ;;
@@ -65,9 +66,14 @@ Usage: scripts/game [--attach] [--port N] <command>
                               With --attach, the port the game you started listens on
   start [--headless]         Launch an instance owned by this script and wait until it ticks
   doctor                      Check the instance is ours, alive, answering, and error-free
-  press [--player N] <button>...
-                              Press controller buttons in order through the engine's input
-                              path, e.g. up down left right a b x y l1 r1 start select
+  press-key [--hold TICKS] <key>...
+                              Press keyboard keys in order through the engine's input path, each
+                              for one tick or TICKS. Join keys with + to press them together, e.g.
+                              r space left_arrow w+d shift+a. Names are those of
+                              args.inputs.keyboard.key_down; an unknown one lists them all
+  press-button [--player N] [--hold TICKS] <button>...
+                              The same for controller buttons, e.g. up down left right a b x y
+                              l1 r1 start select l1+a
   state                       Print the tick and whatever GameCli.state returns
   wait-until <ruby> [secs]    Poll a Ruby expression until it is truthy (default 60s)
   reset [setup]               Restart the game from tick 0, then run GameCli.setup(:setup)
@@ -183,31 +189,101 @@ doctor() {
   $ok
 }
 
-press() {
+# Keyboard events carry the held modifier keys, so shift+a needs to say so for a.
+# WASD has a second event by key position, which the engine's directions use.
+press_key() {
+  run_presses "$(cat <<'RUBY'
+codes = {}
+GTK::KeyboardKeys.char_to_method_hash.each do |key, methods|
+  code = key.is_a?(String) ? key.downcase.ord : key
+  methods.each { |name| codes[name] ||= code }
+end
+scancodes = GTK::KeyboardKeys.scancode_to_method_hash.invert
+modifiers = { shift: 1, shift_left: 1, shift_right: 2, control: 64, control_left: 64, control_right: 128,
+              alt: 256, alt_left: 256, alt_right: 512, meta: 1024, meta_left: 1024, meta_right: 2048 }
+known = codes.keys
+press = lambda do |names, event|
+  # Unlike controller buttons, keys stay held without further events
+  next if event == :key_held
+
+  modifier = names.map { |name| modifiers[name] || 0 }.uniq.inject(0) { |sum, bit| sum | bit }
+  names.each do |name|
+    scancode = scancodes["#{name}_scancode".to_sym]
+    if event == :key_down
+      $gtk.scancode_down_raw scancode, modifier if scancode
+      $gtk.key_down_raw codes[name], modifier
+    else
+      $gtk.scancode_up_raw scancode, modifier if scancode
+      $gtk.key_up_raw codes[name], modifier
+    end
+  end
+  next if event == :key_down
+
+  # The engine lets go of released keys (Runtime#inputs_tick_before) before it
+  # runs the callback that this is in, so that has to happen here
+  keyboard = $args.inputs.keyboard
+  [keyboard.key_down, keyboard.key_held].each do |keys|
+    keys.set keyboard.key_up.truthy_keys, nil
+    names.each { |name| keys.keycodes.delete(codes[name]) }
+  end
+end
+RUBY
+)" "$@"
+}
+
+press_button() {
   local player=1
   if [ "${1:-}" = "--player" ]; then
-    player="${2:?--player needs a number}"
+    player="${2:-}"
+    [[ "$player" =~ ^[1-4]$ ]] || usage
+    shift 2
+  fi
+  run_presses "$(cat <<RUBY
+lookup = GTK::Runtime::CBridge::RAW_CONTROLLER_KEY_LOOKUP
+known = lookup.values
+press = lambda do |names, event|
+  names.each { |name| \$gtk.controller_key_event $player, lookup.key(name), event }
+end
+RUBY
+)" "$@"
+}
+
+# The first argument is Ruby that defines the known names, and press as a lambda
+# that takes names to press together and :key_down, :key_held or :key_up. It gets
+# called in every tick of a press.
+run_presses() {
+  local definitions="$1"
+  shift
+  local hold=1
+  if [ "${1:-}" = "--hold" ]; then
+    hold="${2:-}"
+    [[ "$hold" =~ ^[1-9][0-9]*$ ]] || usage
     shift 2
   fi
   [ $# -gt 0 ] || usage
+  local names
+  for names in "$@"; do
+    [[ "$names" =~ ^[a-z0-9_]+(\+[a-z0-9_]+)*$ ]] || usage
+  done
   require_instance
   local error_stamp_before
   error_stamp_before="$(error_log_stamp)"
 
   local ruby
   ruby="$(cat <<RUBY
-lookup = GTK::Runtime::CBridge::RAW_CONTROLLER_KEY_LOOKUP
-names = %i[$*]
-unknown = names.reject { |name| lookup.value?(name) }
-raise "Unknown button(s) #{unknown.join(' ')}. Use: #{lookup.values.join(' ')}" unless unknown.empty?
+$definitions
+steps = '$*'.split(' ').map { |step| step.split('+').map(&:to_sym) }
+unknown = steps.flatten - known
+raise "Unknown: #{unknown.join(' ')}. Use: #{known.join(' ')}" unless unknown.empty?
 
-t = Kernel.tick_count
-names.each_with_index do |name, i|
-  code = lookup.key(name)
-  \$gtk.on_tick_count(t + 1 + (2 * i)) { \$gtk.controller_key_event $player, code, :key_down }
-  \$gtk.on_tick_count(t + 2 + (2 * i)) { \$gtk.controller_key_event $player, code, :key_up }
+t = Kernel.tick_count + 1
+steps.each_with_index do |names, i|
+  down_at = t + (($hold + 1) * i)
+  ([:key_down] + ([:key_held] * ($hold - 1)) + [:key_up]).each_with_index do |event, tick|
+    \$gtk.on_tick_count(down_at + tick) { press.call(names, event) }
+  end
 end
-t + 1 + (2 * names.length)
+t + (($hold + 1) * steps.length)
 RUBY
 )"
   local done_tick
@@ -216,23 +292,26 @@ RUBY
     echo "$done_tick" >&2
     exit 2
   fi
-  local deadline=$((SECONDS + 10))
+  # Twice as long as it takes at 60 ticks per second, plus some seconds
+  local timeout_seconds=$((10 + (hold + 1) * $# / 30))
+  local deadline=$((SECONDS + timeout_seconds))
   until [ "$(eval_ruby "Kernel.tick_count >= $done_tick")" = "true" ]; do
-    if [ "$(error_log_stamp)" != "$error_stamp_before" ]; then
-      echo "The game raised an error during the presses. See $ERROR_FILE" >&2
-      exit 1
-    fi
+    fail_on_error_during_presses "$error_stamp_before"
     if [ $SECONDS -ge $deadline ]; then
-      echo "The presses did not finish within 10s (tick $(eval_ruby 'Kernel.tick_count'), expected $done_tick)." >&2
+      echo "The presses did not finish within ${timeout_seconds}s (tick $(eval_ruby 'Kernel.tick_count'), expected $done_tick)." >&2
       exit 1
     fi
     sleep 0.1
   done
-  if [ "$(error_log_stamp)" != "$error_stamp_before" ]; then
-    echo "The game raised an error during the presses. See $ERROR_FILE" >&2
-    exit 1
-  fi
+  fail_on_error_during_presses "$error_stamp_before"
   echo "Pressed $* (done at tick $done_tick)."
+}
+
+fail_on_error_during_presses() {
+  [ "$(error_log_stamp)" != "$1" ] || return 0
+  echo "The game raised an error during the presses:" >&2
+  show_error
+  exit 1
 }
 
 state() {

@@ -23,7 +23,9 @@ from `webserver.port` in `mygame/metadata/cvars.txt`). Run it without arguments 
 
 ```sh
 scripts/game start              # or --headless: no window (not with shaders)
-scripts/game press right a      # controller buttons, through the engine's input path
+scripts/game press-key r w+d    # keyboard keys, through the engine's input path; + presses keys together
+scripts/game press-key --hold 30 left_arrow   # for 30 ticks
+scripts/game press-button right a             # controller buttons, --hold works here, too
 scripts/game wait-until 'Kernel.tick_count > 600'
 scripts/game state
 scripts/game screenshot menu/01-open
