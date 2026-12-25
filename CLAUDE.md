@@ -24,7 +24,7 @@ With `shaders=true` in `mygame/metadata/game_metadata.txt` the engine needs a GP
 `scripts/game` starts its own instance of the game in the background and controls it through DragonRuby's development web server. Run it without arguments for all commands.
 
 ```sh
-scripts/game start --headless   # without --headless the game gets a window; headless screenshots have no text labels and games with shaders cannot run headless
+scripts/game start --headless   # without --headless the game gets a window; games with shaders cannot run headless
 scripts/game press right a      # controller buttons through the engine's input path
 scripts/game state              # tick plus whatever GameCli.state returns
 scripts/game wait-until '<ruby expression>' [seconds]
