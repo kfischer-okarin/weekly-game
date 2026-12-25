@@ -10,6 +10,8 @@ PID_FILE="$STATE_DIR/instance.pid"
 LOG_FILE="$STATE_DIR/instance.log"
 ERROR_FILE="$ROOT/mygame/errors/last.txt"
 PORT_FILE="$STATE_DIR/instance.port"
+# What error_log_stamp returned right before the start
+ERROR_STAMP_FILE="$STATE_DIR/instance.error-stamp"
 # Read by the engine after metadata/cvars.txt; start writes it only while the engine boots
 USER_CVARS_FILE="$ROOT/mygame/user_cvars.txt"
 CONFIGURED_PORT="$(sed -n 's/^webserver\.port=//p' "$ROOT/mygame/metadata/cvars.txt" 2>/dev/null)"
@@ -112,6 +114,7 @@ start() {
 
   mkdir -p "$STATE_DIR"
   echo "$PORT" >"$PORT_FILE"
+  error_log_stamp >"$ERROR_STAMP_FILE"
   local frontmost_app
   frontmost_app="$(frontmost_app_name)"
   local video_env=()
@@ -125,6 +128,13 @@ start() {
       echo "Instance exited during startup. Log tail:" >&2
       tail -20 "$LOG_FILE" >&2
       rm -f "$PID_FILE"
+      exit 1
+    fi
+    if new_error_since_start; then
+      echo "The game raised an error while starting:" >&2
+      show_error
+      $headless || return_focus_to "$frontmost_app"
+      stop >&2
       exit 1
     fi
     if [ "$(eval_ruby 'Kernel.tick_count > 1' 2>/dev/null)" = "true" ]; then
@@ -155,7 +165,7 @@ doctor() {
     fi
   fi
   local info
-  if info="$(eval_ruby '[$gtk.production? ? :production : :development, Kernel.tick_count]')"; then
+  if info="$(eval_ruby '[$gtk.production? ? :production : :development, Kernel.tick_count]')" && [ -n "$info" ]; then
     echo "ok   eval answers: $info"
   else
     echo "FAIL eval endpoint does not answer" >&2
@@ -164,7 +174,8 @@ doctor() {
   if $ATTACH; then
     echo "--   errors since start not checked: this script did not start the game"
   elif new_error_since_start; then
-    echo "FAIL the game raised an error since start. See $ERROR_FILE" >&2
+    echo "FAIL the game raised an error since start:" >&2
+    show_error
     ok=false
   else
     echo "ok   no game error since start"
@@ -348,7 +359,7 @@ stop() {
     done
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
   fi
-  rm -f "$PID_FILE" "$PORT_FILE"
+  rm -f "$PID_FILE" "$PORT_FILE" "$ERROR_STAMP_FILE"
   echo "Stopped PID $pid."
 }
 
@@ -400,8 +411,16 @@ port_owner() {
   lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1 || true
 }
 
+# Compares stamps, because bash 3.2 on macOS compares files (-nt) only by whole
+# seconds, and the first tick can fail in the same second as the start
 new_error_since_start() {
-  [ -f "$ERROR_FILE" ] && [ "$ERROR_FILE" -nt "$PID_FILE" ]
+  [ -f "$ERROR_FILE" ] && [ "$(error_log_stamp)" != "$(cat "$ERROR_STAMP_FILE" 2>/dev/null)" ]
+}
+
+show_error() {
+  head -20 "$ERROR_FILE" >&2
+  # The file does not end with a newline
+  printf '\n(from %s)\n' "$ERROR_FILE" >&2
 }
 
 # Modification time with fractions of a second (BSD stat, then GNU stat)
