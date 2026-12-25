@@ -38,7 +38,6 @@ scripts/game reset [setup]      # restarts from tick 0, then runs GameCli.setup(
 scripts/game stop
 ```
 
-- Your own instance runs from a copy of the project, made by `start`. It does not reload files you change later: `stop` and `start` it again (about a second). The user's open game does reload every file as soon as it is saved.
 - `start` picks a random unused port from 9100 to 9199, and later commands find it, so `--port` is not needed.
 - Each folder has at most one instance, and at most three run at once on this machine. When `start` refuses because of that, stop one you started; do not raise the limit yourself.
 - An instance that uses more than 2048 MB of memory gets stopped, and the next command says so. Find out why it grew before starting it again.
