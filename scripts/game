@@ -8,17 +8,20 @@ STATE_DIR="$ROOT/mygame/tmp/game"
 SCREENSHOT_DIR="$STATE_DIR/screenshots"
 PID_FILE="$STATE_DIR/instance.pid"
 LOG_FILE="$STATE_DIR/instance.log"
-ERROR_FILE="$ROOT/mygame/errors/last.txt"
 PORT_FILE="$STATE_DIR/instance.port"
 # What error_log_stamp returned right before the start
 ERROR_STAMP_FILE="$STATE_DIR/instance.error-stamp"
-# Read by the engine after metadata/cvars.txt; start writes it only while the engine boots
-USER_CVARS_FILE="$ROOT/mygame/user_cvars.txt"
 CONFIGURED_PORT="$(sed -n 's/^webserver\.port=//p' "$ROOT/mygame/metadata/cvars.txt" 2>/dev/null)"
 CONFIGURED_PORT="${CONFIGURED_PORT:-9001}"
 # One file per running instance, shared by all games of this user that have this script
 SLOT_DIR="/tmp/dragonruby-game-instances-$(id -u)"
 SLOT_FILE=""
+# The copy of the project that the instance runs from. The checksum of the path
+# tells apart folders with the same name.
+SNAPSHOT_DIR="$SLOT_DIR/snapshots/$(basename "$ROOT")-$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)"
+# The folder the controlled game runs from; main changes it for --attach
+RUN_DIR="$SNAPSHOT_DIR"
+ERROR_FILE=""
 MAX_INSTANCES="${GAME_MAX_INSTANCES:-3}"
 MAX_MEMORY_MB="${GAME_MAX_MEMORY_MB:-2048}"
 # Written by watch_memory when it stops the instance
@@ -44,6 +47,8 @@ main() {
     esac
   done
   use_port "$(resolve_port)"
+  $ATTACH && RUN_DIR="$ROOT"
+  ERROR_FILE="$RUN_DIR/mygame/errors/last.txt"
   local command="${1:-}"
   shift || true
   case "$command" in
@@ -84,7 +89,8 @@ Options:
 
 Commands:
   start [--headless]          Launch an instance owned by this script and wait until it ticks; it
-                              gets a window unless --headless is given
+                              gets a window unless --headless is given. It runs from a copy of the
+                              project, so later changes only arrive with stop and start
   doctor                      Check the instance is ours, alive, answering, and error-free
   press-key [--hold TICKS] <key>...
                               Press keyboard keys in order through the engine's input path, each
@@ -120,7 +126,7 @@ start() {
   refuse_when_attached start
   local headless=false
   [ "${1:-}" = "--headless" ] && headless=true
-  if $headless && grep -q '^shaders=true' "$ROOT/mygame/metadata/game_metadata.txt" 2>/dev/null; then
+  if $headless && uses_shaders; then
     echo "--headless cannot start this game: shaders=true needs a GPU renderer, which no headless video" >&2
     echo "driver provides. Run 'scripts/game start' without --headless (it returns focus to your app)." >&2
     exit 2
@@ -128,6 +134,11 @@ start() {
 
   if instance_alive; then
     echo "Instance already running (PID $(cat "$PID_FILE"), port $(cat "$PORT_FILE" 2>/dev/null || echo "$CONFIGURED_PORT"))."
+    if snapshot_outdated; then
+      echo "It still runs the files from its start, and the project has changed since then." >&2
+      echo "To run the current files: scripts/game stop, then start again." >&2
+      exit 1
+    fi
     return 0
   fi
 
@@ -143,15 +154,9 @@ start() {
     exit 1
   fi
 
-  if [ "$PORT" != "$CONFIGURED_PORT" ]; then
-    if [ -e "$USER_CVARS_FILE" ]; then
-      echo "$USER_CVARS_FILE already exists, and start needs that file to set the port." >&2
-      echo "Remove it, or start with --port $CONFIGURED_PORT, which does not need it." >&2
-      exit 1
-    fi
-    printf 'webserver.port=%s\n' "$PORT" >"$USER_CVARS_FILE"
-    trap 'rm -f "$USER_CVARS_FILE"' EXIT
-  fi
+  take_snapshot
+  # The engine reads this file after metadata/cvars.txt, and the last value counts
+  printf '\nwebserver.port=%s\n' "$PORT" >>"$SNAPSHOT_DIR/mygame/user_cvars.txt"
 
   mkdir -p "$STATE_DIR"
   echo "$PORT" >"$PORT_FILE"
@@ -161,7 +166,7 @@ start() {
   frontmost_app="$(frontmost_app_name)"
   local video_env=()
   $headless && video_env=(SDL_VIDEODRIVER=dummy)
-  cd "$ROOT"
+  cd "$SNAPSHOT_DIR"
   nohup env SDL_AUDIODRIVER=dummy ${video_env[@]+"${video_env[@]}"} ./dragonruby mygame >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
   echo "$! $ROOT" >"$SLOT_FILE"
@@ -207,6 +212,11 @@ doctor() {
     else
       echo "FAIL port $PORT owned by PID '${port_owner:-nobody}', expected $pid" >&2
       ok=false
+    fi
+    if snapshot_outdated; then
+      echo "--   runs the files from its start; the project has changed since then"
+    else
+      echo "ok   runs the current files of the project"
     fi
   fi
   local info
@@ -505,17 +515,21 @@ screenshot() {
   [ $# -eq 1 ] || usage
   require_instance
   local relative_path="tmp/game/screenshots/$1.png"
-  mkdir -p "$(dirname "$ROOT/mygame/$relative_path")"
-  rm -f "$ROOT/mygame/$relative_path"
+  local written="$RUN_DIR/mygame/$relative_path"
+  local png="$SCREENSHOT_DIR/$1.png"
+  mkdir -p "$(dirname "$written")" "$(dirname "$png")"
+  rm -f "$written" "$png"
   eval_ruby "\$outputs.screenshots << { x: 0, y: 0, w: \$args.grid.w, h: \$args.grid.h, path: '$relative_path', r: 0, g: 0, b: 0, a: 255 }" >/dev/null
   for _ in $(seq 1 50); do
-    if [ -s "$ROOT/mygame/$relative_path" ]; then
-      echo "$ROOT/mygame/$relative_path"
+    # A complete PNG ends with an IEND chunk
+    if [ -f "$written" ] && tail -c 8 "$written" | LC_ALL=C grep -aq IEND; then
+      [ "$written" = "$png" ] || mv "$written" "$png"
+      echo "$png"
       return 0
     fi
     sleep 0.1
   done
-  echo "Screenshot was not written: $ROOT/mygame/$relative_path" >&2
+  echo "Screenshot was not written: $written" >&2
   exit 1
 }
 
@@ -584,6 +598,37 @@ refuse_when_attached() {
 
 instance_alive() {
   [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+uses_shaders() {
+  grep -q '^shaders=true' "$ROOT/mygame/metadata/game_metadata.txt" 2>/dev/null
+}
+
+# Also removes files that are gone from the project, and what the last instance
+# saved
+take_snapshot() {
+  mkdir -p "$SNAPSHOT_DIR"
+  sync_snapshot --delete
+}
+
+# Files that the game itself changed in the snapshot are newer there (--update)
+snapshot_outdated() {
+  local changed
+  changed="$(sync_snapshot --dry-run --itemize-changes --update --exclude=/mygame/user_cvars.txt | grep '^>f' || true)"
+  [ -n "$changed" ]
+}
+
+# Copies what the engine needs to run the game, not its docs and samples
+sync_snapshot() {
+  local sources=("$ROOT/mygame" "$ROOT/dragonruby")
+  local font
+  for font in "$ROOT"/*.ttf; do
+    [ -f "$font" ] && sources+=("$font")
+  done
+  # The shader compilers, about 140 MB
+  uses_shaders && [ -d "$ROOT/.dragonruby" ] && sources+=("$ROOT/.dragonruby")
+  rsync --archive "$@" --exclude=/mygame/tmp --exclude=/mygame/errors --exclude=/.dragonruby/stubs \
+    "${sources[@]}" "$SNAPSHOT_DIR/"
 }
 
 require_positive_number() {

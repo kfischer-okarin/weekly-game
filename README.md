@@ -35,13 +35,18 @@ scripts/game pixel menu/01-open 640,360
 scripts/game stop
 ```
 
-`doctor` also reports when the game has written `mygame/errors/last.txt` since the start.
+`doctor` also reports when the game has written an error to `errors/last.txt` since the start.
+
+The instance runs from a copy of the project in `/tmp/dragonruby-game-instances-<user id>/snapshots`, which `start` brings up
+to date. So you can go on editing while it runs, but it does not reload changed files: `stop` it and `start` it again.
+`start` and `doctor` say when the project has changed since the copy was made. Files the instance saves stay in the copy
+until the next `start`, except for screenshots, which are moved to `mygame/tmp/game/screenshots`.
 
 The instance gets a random unused port from 9100 to 9199, so it does not get in the way of a game you start yourself,
 which uses `webserver.port` from `mygame/metadata/cvars.txt`. The script remembers the port, so later commands find it.
 To choose the port, put `--port` before `start`: `scripts/game --port 9012 start`. The script passes the port to the
-engine through `mygame/user_cvars.txt`, which DragonRuby reads after `metadata/cvars.txt` (undocumented, checked in
-DragonRuby 7.24), and removes that file again once the game runs.
+engine through `mygame/user_cvars.txt` in the copy, which DragonRuby reads after `metadata/cvars.txt` (undocumented,
+checked in DragonRuby 7.24).
 
 Each folder can have one instance. At most three may run at once, counting all folders whose `scripts/game` started one;
 set the environment variable `GAME_MAX_INSTANCES` to change that. An instance that uses more than 2048 MB of memory gets
@@ -54,7 +59,7 @@ Start the game as usual with `./dragonruby`, and Claude Code can show you things
 `scripts/game --attach screenshot bug/01`. Every command except `start` and `stop` works that way. It looks for the game
 on `webserver.port`; add `--port N` when yours listens on another port.
 
-It needs `curl`, `jq`, `lsof` and `python3`.
+It needs `curl`, `jq`, `lsof`, `rsync` and `python3`.
 
 ### Game hooks
 The game can define an optional top-level `GameCli` module:
