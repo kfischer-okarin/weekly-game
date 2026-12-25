@@ -16,6 +16,10 @@ ERROR_STAMP_FILE="$STATE_DIR/instance.error-stamp"
 USER_CVARS_FILE="$ROOT/mygame/user_cvars.txt"
 CONFIGURED_PORT="$(sed -n 's/^webserver\.port=//p' "$ROOT/mygame/metadata/cvars.txt" 2>/dev/null)"
 CONFIGURED_PORT="${CONFIGURED_PORT:-9001}"
+# One file per running instance, shared by all games of this user that have this script
+SLOT_DIR="/tmp/dragonruby-game-instances-$(id -u)"
+SLOT_FILE=""
+MAX_INSTANCES="${GAME_MAX_INSTANCES:-3}"
 REQUESTED_PORT=""
 PORT=""
 EVAL_URL=""
@@ -88,6 +92,10 @@ Usage: scripts/game [--attach] [--port N] <command>
   pixel <name> <x,y>...       Print the RGB of screenshot pixels, in game coordinates (origin bottom left)
   eval <ruby>                 Evaluate Ruby in the instance and print the inspected result
   stop                        Stop the instance this script started
+
+Settings (environment variables):
+  GAME_MAX_INSTANCES          How many instances may run at once, counting all folders whose
+                              scripts/game started one (default 3)
 USAGE
   exit 2
 }
@@ -107,6 +115,8 @@ start() {
     return 0
   fi
 
+  require_positive_number GAME_MAX_INSTANCES "$MAX_INSTANCES"
+  claim_slot
   [ -n "$REQUESTED_PORT" ] || use_unused_port
   local port_owner
   port_owner="$(port_owner)"
@@ -136,6 +146,7 @@ start() {
   cd "$ROOT"
   nohup env SDL_AUDIODRIVER=dummy ${video_env[@]+"${video_env[@]}"} ./dragonruby mygame >"$LOG_FILE" 2>&1 &
   echo $! >"$PID_FILE"
+  echo "$! $ROOT" >"$SLOT_FILE"
 
   for _ in $(seq 1 60); do
     if ! instance_alive; then
@@ -543,6 +554,54 @@ refuse_when_attached() {
 
 instance_alive() {
   [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+require_positive_number() {
+  [[ "$2" =~ ^[1-9][0-9]*$ ]] && return 0
+  echo "$1 must be a whole number above 0, not '$2'." >&2
+  exit 2
+}
+
+# Until the game runs, the slot belongs to this script, so it frees itself when
+# the start fails
+claim_slot() {
+  mkdir -p "$SLOT_DIR"
+  lock_slots
+  local number
+  for number in $(seq 1 "$MAX_INSTANCES"); do
+    SLOT_FILE="$SLOT_DIR/$number"
+    if ! slot_in_use "$SLOT_FILE"; then
+      echo "$$ $ROOT" >"$SLOT_FILE"
+      unlock_slots
+      return 0
+    fi
+  done
+  unlock_slots
+  echo "$MAX_INSTANCES game instance(s) started with scripts/game are running already, which is the limit:" >&2
+  local pid folder
+  for number in $(seq 1 "$MAX_INSTANCES"); do
+    read -r pid folder <"$SLOT_DIR/$number" && echo "  PID $pid in $folder" >&2
+  done
+  echo "Run 'scripts/game stop' in the folder of one you started, or raise GAME_MAX_INSTANCES." >&2
+  exit 1
+}
+
+# Several scripts can look for a slot at the same time. The lock belongs to the
+# open file 9, so it also ends when this script gets killed.
+lock_slots() {
+  exec 9>"$SLOT_DIR/lock"
+  python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+}
+
+unlock_slots() {
+  exec 9>&-
+}
+
+# The command is checked, too, because a process id can be used again
+slot_in_use() {
+  local pid=""
+  [ -f "$1" ] && read -r pid _ <"$1"
+  [ -n "$pid" ] && ps -o command= -p "$pid" 2>/dev/null | grep -q 'dragonruby\|scripts/game'
 }
 
 frontmost_app_name() {

@@ -43,10 +43,13 @@ To choose the port, put `--port` before `start`: `scripts/game --port 9012 start
 engine through `mygame/user_cvars.txt`, which DragonRuby reads after `metadata/cvars.txt` (undocumented, checked in
 DragonRuby 7.24), and removes that file again once the game runs.
 
+Each folder can have one instance. At most three may run at once, counting all folders whose `scripts/game` started one;
+set the environment variable `GAME_MAX_INSTANCES` to change that. Games you start yourself do not count.
+
 To use a game you started yourself, put `--attach` before the command, e.g. `scripts/game --attach screenshot bug/01`.
 Every command except `start` and `stop` works that way. Add `--port N` when that game listens on another port.
 
-It needs `curl`, `jq`, `lsof` and `python3` (for `pixel`).
+It needs `curl`, `jq`, `lsof` and `python3`.
 
 ### Game hooks
 The game can define an optional top-level `GameCli` module:
