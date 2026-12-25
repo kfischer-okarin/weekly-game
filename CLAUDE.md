@@ -37,6 +37,7 @@ scripts/game stop
 - When `start` says the port is taken by a process it did not start, start on a free port with `scripts/game --port N start`; later commands reuse that port.
 - Wait on game state with `wait-until`, never with `sleep`.
 - `press` only knows controller buttons. To hold a keyboard key, use `eval '$args.inputs.keyboard.key_held.left_arrow = true; nil'`, and set it to `false` to let go. `directional_vector` reads WASD by key position, so hold `d_scancode`, not `d`.
+- `eval` code runs inside the engine's `GTK::Api::Kernel` module: methods defined with `def` cannot be called there, not even in the same eval, so keep helpers in globals as lambdas.
 - A game can define a top-level `GameCli` module with `self.state` (a Hash added to `state`) and `self.setup(name)` (named starting points for `reset`). See README.md.
 
 ## Entry point
