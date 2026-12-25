@@ -19,6 +19,8 @@ The DragonRuby engine is not part of the repository: it gets copied into the roo
 
 Worktrees live in `worktrees/<branch>`, which git ignores (`git worktree add worktrees/<branch> -b <branch>`). `scripts/game` and `./run-tests` in a worktree use the engine of the main checkout, and each worktree has its own instance, port and errors. Changes there do not reach the game the user has open from the main checkout. The engine's `docs/` and `samples/` are only in the main checkout, too.
 
+You may create worktrees in this repository yourself, without asking, even when the user's general instructions say not to use them. Remove only those you created, once their branch is merged.
+
 With `shaders=true` in `mygame/metadata/game_metadata.txt` the engine needs a GPU renderer, which no headless SDL video driver provides (`dummy` and `offscreen` both fail with "Couldn't create render context"). Then `./run-tests` opens a window for a moment, and `scripts/game start --headless` refuses to start; both say why. Shaders also require the DragonRuby Pro license.
 
 ## Driving the running game
