@@ -1,3 +1,5 @@
+require 'app/blot_shape'
+
 # Draws a Shadow, and the blots that remain of the units it caught.
 #
 # Every cell of the shadow is one pixel of a small picture, which gets drawn so
@@ -9,14 +11,16 @@ class ShadowView
   # In how many ticks the picture gets updated once
   PICTURE_INTERVAL = 3
   BLOT_COLOR = { r: 2, g: 0, b: 6 }.freeze
-  # A blot is a pool where the unit was and a splash away from the shadow's edge.
-  # Both are flattened circles. Their length in the direction of the splash, their
-  # width and how far they are from the unit, all compared to a unit's size: at
-  # the moment when the shadow touches the unit, and when they stop spreading
-  POOL = { from: [1.8, 1.6, 0.0], to: [2.9, 2.6, 0.2] }.freeze
-  SPLASH = { from: [1.7, 1.0, 0.8], to: [2.6, 1.6, 1.7] }.freeze
+  # The size of a blot when the shadow touches the unit, and when it stops
+  # spreading: its length away from the shadow's edge, its width, and how far its
+  # center is from where the unit was. All compared to a unit's size, and with the
+  # fuzzy edge, so blots look a bit smaller.
+  BLOT_AT_FIRST = [3.4, 2.8, 0.4].freeze
+  BLOT_IN_THE_END = [7.2, 4.2, 1.7].freeze
   # For how many ticks blots go on spreading, slower and slower
   BLOT_TICKS = 100
+  # How many different shapes there are
+  BLOT_SHAPES = 6
 
   def initialize(shadow:, bounds:, unit_size:)
     @columns = shadow.columns
@@ -28,9 +32,8 @@ class ShadowView
     @color = (COLOR[:b] << 16) | (COLOR[:g] << 8) | COLOR[:r]
     @pixels = Array.new(@columns * @rows, @color)
     @changed = true
-    # The sprites of the blots that do not spread anymore, and how many blots
+    # The sprites of the blots that do not spread anymore
     @finished_sprites = []
-    @finished = 0
   end
 
   # To be called when a cell got darker
@@ -42,12 +45,27 @@ class ShadowView
   end
 
   def draw(args, camera, blots, ticks)
+    @blot_paths ||= draw_blot_shapes(args)
     update_picture(args) if @changed && (ticks % PICTURE_INTERVAL).zero?
     args.outputs.primitives << camera.to_screen(@bounds).merge(path: :shadow, scale_quality_enum: 1)
     args.outputs.primitives << blot_sprites(camera, blots, ticks)
   end
 
   private
+
+  # Returns the names of the pictures
+  def draw_blot_shapes(args)
+    random = Random.new(1)
+    color = (BLOT_COLOR[:b] << 16) | (BLOT_COLOR[:g] << 8) | BLOT_COLOR[:r]
+    Array.new(BLOT_SHAPES) do |number|
+      name = :"blot_#{number}"
+      picture = args.pixel_array(name)
+      picture.w = BlotShape::SIZE
+      picture.h = BlotShape::SIZE
+      picture.pixels = BlotShape.new(random).opacities.map { |opacity| ((opacity * 255).to_i << 24) | color }
+      name
+    end
+  end
 
   # The engine draws a pixel array until the next one with its name, but does not
   # keep the pixels for changing them, so it needs all of them every time
@@ -61,33 +79,28 @@ class ShadowView
 
   def blot_sprites(camera, blots, ticks)
     finish_blots(blots, ticks)
-    spreading = blots.drop(@finished).flat_map { |blot| parts_of(blot, ticks) }
-    Geometry.find_all_intersect_rect(camera.view, @finished_sprites + spreading).map { |part| camera.to_screen(part) }
+    spreading = (@finished_sprites.size...blots.size).map { |index| blot_sprite(blots[index], index, ticks) }
+    Geometry.find_all_intersect_rect(camera.view, @finished_sprites + spreading).map { |blot| camera.to_screen(blot) }
   end
 
   # The oldest blots come first, so they finish in their order
   def finish_blots(blots, ticks)
-    while @finished < blots.size && ticks - blots[@finished][:tick] >= BLOT_TICKS
-      @finished_sprites.concat(parts_of(blots[@finished], ticks))
-      @finished += 1
+    while (blot = blots[@finished_sprites.size]) && ticks - blot[:tick] >= BLOT_TICKS
+      @finished_sprites << blot_sprite(blot, @finished_sprites.size, ticks)
     end
   end
 
-  def parts_of(blot, ticks)
-    # Starts fast and slows down
+  # In the world
+  def blot_sprite(blot, index, ticks)
+    # From 0 to 1, starts fast and slows down
     spread = 1 - ((1 - [(ticks - blot[:tick]) / BLOT_TICKS, 1].min)**3)
-    [blot_part(blot, POOL, spread), blot_part(blot, SPLASH, spread)]
-  end
-
-  # In the world. spread goes from 0 to 1
-  def blot_part(blot, part, spread)
-    unit_size = @unit_size * blot[:size]
-    length, width, distance = part[:from].zip(part[:to]).map { |from, to| (from + ((to - from) * spread)) * unit_size }
+    size = @unit_size * blot[:size]
+    length, width, distance = BLOT_AT_FIRST.zip(BLOT_IN_THE_END).map { |a, b| (a + ((b - a) * spread)) * size }
     angle = blot[:angle] * Math::PI / 180
     {
       x: blot[:x] + (Math.cos(angle) * distance), y: blot[:y] + (Math.sin(angle) * distance),
       w: length, h: width, anchor_x: 0.5, anchor_y: 0.5, angle: blot[:angle],
-      path: :blot, scale_quality_enum: 1, a: 235, **BLOT_COLOR
+      path: @blot_paths[index % BLOT_SHAPES], scale_quality_enum: 1
     }
   end
 end

@@ -51,9 +51,7 @@ end
 def render(args)
   outputs = args.outputs
   outputs.background_color = CityView::STREET_COLOR.values
-  # Twice as big as they get on the screen, so scaling them down smooths their edges
-  draw_circle_target(args, :circle, (Swarm::UNIT_SIZE * ZOOM * 2).ceil)
-  draw_circle_target(args, :blot, (Swarm::UNIT_SIZE * ZOOM * 6).ceil)
+  draw_circle_target(args)
   outputs.primitives << $city_view.sprites($camera)
   outputs.primitives << exit_primitives
   outputs.primitives << [way_lines, jam_markers] if $debug_menu.on?(:ways)
@@ -118,10 +116,12 @@ def target_marker(target)
   }
 end
 
-# A white circle that fills the render target with that name, for sprites to tint
-def draw_circle_target(args, name, size)
+# A white circle in the render target :circle, for sprites to tint. Twice as big
+# as the units on the screen, so scaling it down smooths its edge.
+def draw_circle_target(args)
+  size = (Swarm::UNIT_SIZE * ZOOM * 2).ceil
   radius = size / 2
-  target = args.outputs[name]
+  target = args.outputs[:circle]
   target.w = size
   target.h = size
   # Transparent white: black would darken the smoothed edge
