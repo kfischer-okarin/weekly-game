@@ -36,6 +36,7 @@ scripts/game stop
 - It only touches the instance it started. `--attach` before a command uses whatever game listens on the port instead; that is usually the user's own session, so only use it when the user asks.
 - When `start` says the port is taken by a process it did not start, start on a free port with `scripts/game --port N start`; later commands reuse that port.
 - Wait on game state with `wait-until`, never with `sleep`.
+- `press` only knows controller buttons. To hold a keyboard key, use `eval '$args.inputs.keyboard.key_held.left_arrow = true; nil'`, and set it to `false` to let go. `directional_vector` reads WASD by key position, so hold `d_scancode`, not `d`.
 - A game can define a top-level `GameCli` module with `self.state` (a Hash added to `state`) and `self.setup(name)` (named starting points for `reset`). See README.md.
 
 ## Entry point
