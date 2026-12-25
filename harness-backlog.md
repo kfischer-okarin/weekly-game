@@ -4,13 +4,13 @@ Friction that came up while Claude Code worked on this game: with the test runne
 
 | | Item | Backport to the template? |
 |---|---|---|
-| 1 | A sandbox, so an open game does not load half-finished files | Yes |
+| 1 | The user's open game loads half-finished files | Yes |
 | 2 | Measuring without a window | Yes, the runner; the measurements belong to the game |
 | 3 | A game window that does not take the keyboard focus | Yes |
 
-## 1. A sandbox, so an open game does not load half-finished files
+## 1. The user's open game loads half-finished files
 
-DragonRuby reloads every file as soon as it is saved. While a person plays the game in a window and an agent edits several files in the same folder, the open game loads states in between that do not fit together; that broke it twice here. A second instance from `scripts/game start` does not help, because it still runs from the same files. The workaround is a private copy: `rsync` the project to a temporary folder without `.git`, `samples`, `docs`, `logs` and `mygame/tmp`, develop and test there, and copy the finished files back. Two traps: RuboCop silently reports nothing for that copy, apparently because its path contains a `tmp` folder, so lint in the project itself; and the copy can go stale when the person changes files in the meantime. A `scripts/game sandbox` command could create the copy, show the differences and bring files back, refusing when the original has changed. **Template: yes,** this happens in every game where someone plays while an agent works.
+DragonRuby reloads every file as soon as it is saved. While a person plays the game in a window and an agent edits several files in the same folder, the open game loads states in between that do not fit together; that broke it twice here. Instances from `scripts/game start` run from a snapshot and do not have this problem, but a game opened with `./dragonruby` still does. Two ways out. Either the person's game runs from a snapshot, too, and a command such as `scripts/game update` brings over all changed files at once when the agent is done; that needs room for a second instance per folder. Or the agent edits in a private copy (`rsync` without `.git`, `samples`, `docs`, `logs` and `mygame/tmp`) and copies the finished files back, as it did here so far. That has two traps: RuboCop silently reports nothing for the copy, apparently because its path contains a `tmp` folder, so lint in the project itself; and the copy can go stale when the person changes files in the meantime. **Template: yes,** this happens in every game where someone plays while an agent works.
 
 ## 2. Measuring without a window
 
